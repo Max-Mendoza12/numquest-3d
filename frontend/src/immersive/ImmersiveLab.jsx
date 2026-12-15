@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useFrame } from '@react-three/fiber'
 import {
   Line,
   Text,
@@ -9,9 +8,9 @@ import {
 import {
   XROrigin,
   useXR,
+  useXRControllerLocomotion,
 } from '@react-three/xr'
-import { MathUtils, Vector3 } from 'three'
-import { readThumbstick, snapTurn } from './locomotion.js'
+import { MathUtils } from 'three'
 
 import { LinearWorld } from './LinearWorld.jsx'
 import ODEGeometry from '../scenes/ODEGeometry.jsx'
@@ -24,89 +23,34 @@ import {
 
 function UserNavigation({ resetRevision }) {
   const origin = useRef(null)
-  const turnLatch = useRef(false)
-
-  const vectors = useRef({
-    forward: new Vector3(),
-    right: new Vector3(),
-    pivot: new Vector3(),
-    offset: new Vector3(),
-    up: new Vector3(0, 1, 0),
-  })
 
   useEffect(() => {
     if (!origin.current) return
 
     origin.current.position.set(0, 0, 4)
     origin.current.rotation.set(0, 0, 0)
-    turnLatch.current = false
   }, [resetRevision])
 
-  useFrame(({ gl }, delta) => {
-    const rig = origin.current
-    const session = gl.xr.getSession()
+  // Locomoción VR: joystick izquierdo desplaza, derecho gira
+  useXRControllerLocomotion(
+    (velocity, rotationY, delta) => {
+      const rig = origin.current
+      if (!rig) return
 
-    if (!rig || !session) return
-
-    const view = gl.xr.getCamera()
-    const sources = session.inputSources
-
-    const [moveX, moveY] = readThumbstick(
-      sources, 'left'
-    )
-
-    const [turnX] = readThumbstick(
-      sources, 'right'
-    )
-
-    const { forward, right, pivot, offset, up } = vectors.current
-
-    forward.set(0, 0, -1)
-      .transformDirection(view.matrixWorld)
-
-    forward.setY(0)
-
-    if (forward.lengthSq() > 1e-8) {
-      forward.normalize()
-
-      right.crossVectors(forward, up).normalize()
-
-      const distance = 0.9 * Math.min(delta, 0.05)
-
-      rig.position.addScaledVector(
-        forward, -moveY * distance
+      rig.position.x = MathUtils.clamp(
+        rig.position.x + velocity.x * delta, -8, 8
       )
 
-      rig.position.addScaledVector(
-        right, moveX * distance
+      rig.position.z = MathUtils.clamp(
+        rig.position.z + velocity.z * delta, -8, 8
       )
-    }
 
-    const turn = snapTurn(turnX, turnLatch.current)
-    turnLatch.current = turn.latched
-
-    if (turn.angle !== 0) {
-      pivot.setFromMatrixPosition(view.matrixWorld)
-      pivot.setY(0)
-
-      offset.copy(rig.position)
-        .sub(pivot)
-        .applyAxisAngle(up, turn.angle)
-
-      rig.position.copy(pivot).add(offset)
-      rig.rotation.y += turn.angle
-    }
-
-    rig.position.x = MathUtils.clamp(
-      rig.position.x, -8, 8
-    )
-
-    rig.position.z = MathUtils.clamp(
-      rig.position.z, -8, 8
-    )
-
-    rig.position.y = 0
-  })
+      rig.position.y = 0
+      rig.rotation.y -= rotationY
+    },
+    { speed: 1.5 },
+    { type: 'smooth', speed: 1.5 },
+  )
 
   return <XROrigin ref={origin} />
 }
