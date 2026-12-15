@@ -1,7 +1,7 @@
-import { useState, useEffect, useMemo } from 'react'
-import { Canvas } from '@react-three/fiber'
+import { useState, useEffect, useMemo, useRef } from 'react'
+import { Canvas, useFrame } from '@react-three/fiber'
 import { OrbitControls, Line, Text, Grid } from '@react-three/drei'
-import { XR, createXRStore } from '@react-three/xr'
+import { XR, XROrigin, createXRStore, useXR, useXRControllerLocomotion } from '@react-three/xr'
 import * as THREE from 'three'
 import './App.css'
 
@@ -9,6 +9,9 @@ const xrStore = createXRStore({
   hand: true,
   controller: true,
 })
+
+// Tiempo entre una iteración y la siguiente (ms)
+const ITERATION_INTERVAL_MS = 1000
 
 // ==========================================
 // CATÁLOGO DE LAS 7 CATEGORÍAS Y 33 MÉTODOS
@@ -109,6 +112,81 @@ const CATEGORIES = [
 ]
 
 // ==========================================
+// LOCOMOCIÓN VR (solo en sesiones immersive-vr)
+// Joystick izquierdo: avanza / retrocede / lateral, relativo a la mirada.
+// Joystick derecho: gira al usuario.
+// Mueve el XROrigin (los "pies" del usuario); la cabeza y los controles
+// siguen su seguimiento natural dentro de ese origen.
+// ==========================================
+function VRLocomotion({ originRef }) {
+  useXRControllerLocomotion(
+    (velocity, rotationY, delta) => {
+      const origin = originRef.current
+      if (!origin) return
+      origin.position.x += velocity.x * delta
+      origin.position.z += velocity.z * delta
+      // Girar el origen en +Y gira la vista hacia la izquierda, por eso se invierte el signo
+      origin.rotation.y -= rotationY
+    },
+    { speed: 1.5 },
+    { type: 'smooth', speed: 1.5 }
+  )
+  return null
+}
+
+// ==========================================
+// Avanza una iteración cada ITERATION_INTERVAL_MS y devuelve el índice actual.
+// Se reinicia en 0 cuando llega un nuevo resultado. El cleanup del efecto
+// limpia el temporizador anterior, así nunca hay dos activos a la vez.
+// ==========================================
+function useIterationStep(total, result) {
+  // Se guarda a qué resultado pertenece el paso: si llega uno nuevo, el paso vuelve a 0
+  const [progress, setProgress] = useState({ result: null, step: 0 })
+
+  useEffect(() => {
+    if (total < 2) return undefined
+    let current = 0
+    const timer = setInterval(() => {
+      current += 1
+      setProgress({ result, step: current })
+      if (current >= total - 1) clearInterval(timer) // queda la última iteración
+    }, ITERATION_INTERVAL_MS)
+    return () => clearInterval(timer)
+  }, [result, total])
+
+  const step = progress.result === result ? progress.step : 0
+  return Math.min(step, Math.max(total - 1, 0))
+}
+
+// Punto de una sola iteración: aparece con una animación de escala suave
+function IterationMarker({ point, isLast }) {
+  const groupRef = useRef()
+
+  useFrame((_, delta) => {
+    const g = groupRef.current
+    if (!g) return
+    const s = THREE.MathUtils.damp(g.scale.x, 1, 8, delta)
+    g.scale.setScalar(s)
+  })
+
+  return (
+    <group ref={groupRef} position={point.pos} scale={0.01}>
+      <mesh>
+        <sphereGeometry args={[isLast ? 0.15 : 0.1, 24, 24]} />
+        <meshStandardMaterial
+          color={isLast ? '#10b981' : '#f59e0b'}
+          emissive={isLast ? '#059669' : '#d97706'}
+          emissiveIntensity={0.65}
+        />
+      </mesh>
+      <Text position={[0, 0.26, 0]} fontSize={0.13} color={isLast ? '#34d399' : '#e2e8f0'}>
+        {point.label}
+      </Text>
+    </group>
+  )
+}
+
+// ==========================================
 // ESCENA 3D MULTI-MODO (PC + META QUEST 3)
 // ==========================================
 function MathScene3D({ category, method, result, titleLabel }) {
@@ -149,21 +227,30 @@ function MathScene3D({ category, method, result, titleLabel }) {
     }))
   }, [result])
 
-  // Trayectoria EDO (t, y)
-  const odeCoords = useMemo(() => {
+  // Pasos del método de EDO (t, y): se muestran uno a uno, igual que las iteraciones
+  const odePoints = useMemo(() => {
     if (!result?.trajectory?.length) return []
-    return result.trajectory.map((pt) => [
-      THREE.MathUtils.clamp(pt.t, -6, 6),
-      THREE.MathUtils.clamp(pt.y, -4, 4),
-      0,
-    ])
+    return result.trajectory.map((pt, idx) => ({
+      pos: [THREE.MathUtils.clamp(pt.t, -6, 6), THREE.MathUtils.clamp(pt.y, -4, 4), 0],
+      label: `#${pt.step ?? idx}: t=${Number(pt.t).toFixed(3)}, y=${Number(pt.y).toFixed(4)}`,
+    }))
   }, [result])
+
+  // Proceso iterativo a mostrar: raíces/polinomios o EDO (solo uno tiene datos)
+  const sequence = iterPoints.length > 0 ? iterPoints : odePoints
+  const step = useIterationStep(sequence.length, result)
+
+  // Dentro de una sesión XR el visor controla la cámara, no OrbitControls
+  const xrMode = useXR((s) => s.mode)
+  const originRef = useRef()
 
   return (
     <>
       <ambientLight intensity={0.85} />
       <directionalLight position={[6, 10, 6]} intensity={1.3} />
-      <OrbitControls makeDefault />
+      <OrbitControls makeDefault enabled={xrMode == null} />
+      <XROrigin ref={originRef} />
+      {xrMode === 'immersive-vr' && <VRLocomotion originRef={originRef} />}
 
       <Grid
         position={[0, -2.2, 0]}
@@ -185,33 +272,14 @@ function MathScene3D({ category, method, result, titleLabel }) {
         {titleLabel}
       </Text>
 
-      {/* 1. VISUALIZACIÓN DE RAÍCES Y POLINOMIOS */}
-      {iterPoints.length > 0 && (
-        <>
-          {iterPoints.length > 1 && (
-            <Line points={iterPoints.map((p) => p.pos)} color="#f59e0b" lineWidth={2.5} />
-          )}
-          {iterPoints.map((pt, idx) => {
-            const isLast = idx === iterPoints.length - 1
-            return (
-              <group key={idx} position={pt.pos}>
-                <mesh>
-                  <sphereGeometry args={[isLast ? 0.15 : 0.08, 24, 24]} />
-                  <meshStandardMaterial
-                    color={isLast ? '#10b981' : '#f59e0b'}
-                    emissive={isLast ? '#059669' : '#d97706'}
-                    emissiveIntensity={0.65}
-                  />
-                </mesh>
-                {(isLast || idx === 0 || iterPoints.length <= 8) && (
-                  <Text position={[0, 0.24, 0]} fontSize={0.13} color={isLast ? '#34d399' : '#e2e8f0'}>
-                    {pt.label}
-                  </Text>
-                )}
-              </group>
-            )
-          })}
-        </>
+      {/* 1. ITERACIONES (raíces, polinomios y pasos de EDO): una sola a la vez.
+          key={step} reinicia el marcador, así la anterior desaparece por completo. */}
+      {sequence.length > 0 && (
+        <IterationMarker
+          key={step}
+          point={sequence[step]}
+          isLast={step === sequence.length - 1}
+        />
       )}
 
       {/* 2. VISUALIZACIÓN DE INTERPOLACIÓN */}
@@ -256,24 +324,7 @@ function MathScene3D({ category, method, result, titleLabel }) {
         </>
       )}
 
-      {/* 4. VISUALIZACIÓN DE TRAYECTORIA EDO */}
-      {odeCoords.length > 1 && (
-        <>
-          <Line points={odeCoords} color="#10b981" lineWidth={3} />
-          {odeCoords.map((pos, idx) => (
-            <mesh key={idx} position={pos}>
-              <sphereGeometry args={[idx === odeCoords.length - 1 ? 0.14 : 0.06, 16, 16]} />
-              <meshStandardMaterial
-                color={idx === odeCoords.length - 1 ? '#38bdf8' : '#10b981'}
-                emissive="#059669"
-                emissiveIntensity={0.6}
-              />
-            </mesh>
-          ))}
-        </>
-      )}
-
-      {/* 5. VISUALIZACIÓN DE VECTOR SOLUCIÓN EN SISTEMAS LINEALES */}
+      {/* 4. VISUALIZACIÓN DE VECTOR SOLUCIÓN EN SISTEMAS LINEALES */}
       {category === 'linear_systems' && result?.solution && (
         <group position={[0, 0.5, 0]}>
           {result.solution.map((val, idx) => (
@@ -297,7 +348,8 @@ function MathScene3D({ category, method, result, titleLabel }) {
 // APLICACIÓN PRINCIPAL
 // ==========================================
 export default function App() {
-  const [xrSupported, setXrSupported] = useState(false)
+  const [arSupported, setArSupported] = useState(false)
+  const [vrSupported, setVrSupported] = useState(false)
   const [categoryId, setCategoryId] = useState('open_roots')
   const [method, setMethod] = useState('newton')
 
@@ -347,13 +399,17 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
 
-  // Detectar soporte real de WebXR (solo muestra botón AR en Quest 3 / visores XR)
+  // Detectar soporte real de WebXR (botones VR / AR solo en Quest 3 / visores XR)
   useEffect(() => {
     if (typeof navigator !== 'undefined' && navigator.xr) {
       navigator.xr
+        .isSessionSupported('immersive-vr')
+        .then(setVrSupported)
+        .catch(() => setVrSupported(false))
+      navigator.xr
         .isSessionSupported('immersive-ar')
-        .then((supported) => setXrSupported(supported))
-        .catch(() => setXrSupported(false))
+        .then(setArSupported)
+        .catch(() => setArSupported(false))
     }
   }, [])
 
@@ -513,10 +569,19 @@ export default function App() {
             <p className="brand-subtitle">{currentCategory.unitTitle}</p>
           </div>
 
-          {xrSupported ? (
-            <button type="button" className="xr-pill-btn" onClick={() => xrStore.enterAR()}>
-              🥽 Passthrough AR
-            </button>
+          {vrSupported || arSupported ? (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {vrSupported && (
+                <button type="button" className="xr-pill-btn" onClick={() => xrStore.enterVR()}>
+                  🥽 Entrar a VR
+                </button>
+              )}
+              {arSupported && (
+                <button type="button" className="xr-pill-btn" onClick={() => xrStore.enterAR()}>
+                  🥽 Passthrough AR
+                </button>
+              )}
+            </div>
           ) : (
             <span className="xr-status-badge">🖥️ Vista 3D Web</span>
           )}
