@@ -174,7 +174,16 @@ def solve_root(req: RootRequest):
         else:
             raise HTTPException(status_code=400, detail="Método de raíces no reconocido")
 
-        if req.method in ("newton", "bisection", "secant"):
+        if req.method in (
+    "bisection",
+    "false_position",
+    "fixed_point",
+    "newton",
+    "newton_multiple",
+    "secant",
+    "steffensen",
+    "muller",
+):
             res["plot"] = build_newton_plot(
                 f, res, req.expression, kind=req.method
             )
@@ -205,6 +214,9 @@ def solve_polynomial_or_accel(req: PolynomialRequest):
         elif req.method == "aitken":
             parsed = build_function(req.expression)
             res = aitken_delta2_method(parsed["f"], req.x0, req.tol, req.max_iter)
+            if res.get("plot") is not None:
+                res["plot"]["expression"] = req.expression
+                res["plot"]["title"] = f"Aceleración Aitken Δ²: g(x) = {req.expression}"
             res["latex"] = parsed["latex"]
             return res
         elif req.method == "bairstow":

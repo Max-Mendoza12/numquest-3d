@@ -1,5 +1,100 @@
 import cmath
+import math
+import numpy as np
 from .unit1_roots import bairstow_method
+
+
+def _poly_eval(coeffs: list, x: float) -> float:
+    acc = 0.0
+    for c in coeffs:
+        acc = acc * x + float(c)
+    return acc
+
+
+def _format_poly_expr(coeffs: list) -> str:
+    n = len(coeffs) - 1
+    terms = []
+    for idx, c in enumerate(coeffs):
+        val = float(c)
+        if abs(val) < 1e-12:
+            continue
+        power = n - idx
+        mag = f"{abs(val):g}"
+        if power == 0:
+            term = mag
+        elif power == 1:
+            term = f"{'' if abs(val) == 1 else mag}x"
+        else:
+            term = f"{'' if abs(val) == 1 else mag}x^{power}"
+        if not terms:
+            terms.append(f"-{term}" if val < 0 else term)
+        else:
+            terms.append(f" - {term}" if val < 0 else f" + {term}")
+    return "".join(terms) if terms else "0"
+
+
+def _sample_poly(coeffs: list, xmin: float, xmax: float, num_pts: int = 241):
+    samples = []
+    for x in np.linspace(xmin, xmax, num_pts):
+        y = _poly_eval(coeffs, float(x))
+        samples.append([float(x), float(y) if math.isfinite(y) else None])
+    return samples
+
+
+def _build_poly_plot(coeffs: list, steps: list, kind: str, title: str, converged: bool = True, root=None, extra_x=None):
+    if not steps:
+        return None
+
+    xs = [float(x) for x in (extra_x or []) if math.isfinite(float(x))]
+    for s in steps:
+        for k in ("x", "next_x", "x0", "x1", "x2"):
+            if k in s and isinstance(s[k], (int, float)) and math.isfinite(s[k]):
+                xs.append(float(s[k]))
+    if not xs:
+        xs = [-2.0, 2.0]
+
+    low, high = min(xs), max(xs)
+    span = max(high - low, 2.5)
+    center = 0.5 * (low + high)
+    xmin = center - span * 0.75
+    xmax = center + span * 0.75
+
+    samples = _sample_poly(coeffs, xmin, xmax)
+    ys = [y for _, y in samples if y is not None]
+    for s in steps:
+        for k in ("fx", "x", "next_x", "x1", "x2"):
+            if k in s and isinstance(s[k], (int, float)) and math.isfinite(s[k]):
+                ys.append(float(s[k]))
+        if "samples" in s and isinstance(s["samples"], list):
+            ys.extend(py for _, py in s["samples"] if py is not None and math.isfinite(py))
+    ys.append(0.0)
+
+    ymin, ymax = min(ys), max(ys)
+    yspan = max(ymax - ymin, 0.5)
+    ymin -= yspan * 0.1
+    ymax += yspan * 0.1
+
+    for s in steps:
+        if "partial_coeffs" in s:
+            s["parabola"] = [
+                [px, py]
+                for px, py in _sample_poly(s["partial_coeffs"], xmin, xmax, 81)
+                if py is not None
+            ]
+        elif "stage_coeffs" in s:
+            s["samples"] = _sample_poly(s["stage_coeffs"], xmin, xmax, 161)
+
+    return {
+        "kind": kind,
+        "title": title,
+        "expression": _format_poly_expr(coeffs),
+        "domain": [xmin, xmax],
+        "range": [ymin, ymax],
+        "samples": samples,
+        "steps": steps,
+        "converged": converged,
+        "root": root,
+    }
 
 
 # ==========================================
@@ -7,21 +102,21 @@ from .unit1_roots import bairstow_method
 # ==========================================
 
 def horner_method(coeffs: list, x0: float):
-    """
-    9. Método de Horner:
-    Evalúa P(x0) y P'(x0) mediante división sintética anidada, devolviendo
-    los coeficientes del polinomio cociente Q(x) y el residuo P(x0).
-    coeffs: [a_n, a_{n-1}, ..., a_0]
-    """
     a = [float(c) for c in coeffs]
     n = len(a) - 1
     if n < 0:
         return {"success": False, "error": "Lista de coeficientes vacía"}
 
-    b = [a[0]]  # Coeficientes para P(x0)
-    c = [a[0]]  # Coeficientes para P'(x0)
+    x0 = float(x0)
+    b = [a[0]]
+    c = [a[0]]
 
-    steps = [{"step": 0, "coeff": a[0], "b_val": round(a[0], 8), "c_val": round(a[0], 8)}]
+    steps = [{
+        "step": 0,
+        "coeff": a[0],
+        "b_val": round(a[0], 8),
+        "c_val": round(a[0], 8),
+    }]
 
     for i in range(1, n + 1):
         b_next = a[i] + b[-1] * x0
@@ -43,6 +138,28 @@ def horner_method(coeffs: list, x0: float):
     dpx0 = c[-1] if n >= 1 else 0.0
     quotient_coeffs = [round(val, 8) for val in b[:-1]]
 
+    plot_steps = []
+    for i in range(len(b)):
+        partial_q = b[: max(1, i)] if i > 0 else [b[0]]
+        plot_steps.append({
+            "label": f"Paso {i}: b_{n - i} = {round(b[i], 6)}",
+            "x": x0,
+            "fx": float(px0),
+            "slope": float(dpx0),
+            "next_x": x0,
+            "partial_coeffs": partial_q,
+        })
+
+    plot = _build_poly_plot(
+        a,
+        plot_steps,
+        kind="horner",
+        title=f"Horner: P(x) = {_format_poly_expr(a)} en x₀ = {x0}",
+        converged=True,
+        root=round(px0, 8),
+        extra_x=[x0],
+    )
+
     return {
         "success": True,
         "x0": x0,
@@ -50,19 +167,18 @@ def horner_method(coeffs: list, x0: float):
         "dp_x0": round(dpx0, 8),
         "quotient_coeffs": quotient_coeffs,
         "steps": steps,
+        "plot": plot,
     }
 
 
 def newton_horner_method(coeffs: list, x0: float, tol: float = 1e-6, max_iter: int = 100):
-    """
-    10. Método de Newton-Horner:
-    Combina la evaluación rápida de P(x) y P'(x) con Horner dentro de Newton-Raphson.
-    """
+    a = [float(c) for c in coeffs]
     iterations = []
+    plot_steps = []
     x = float(x0)
 
     for i in range(1, max_iter + 1):
-        res = horner_method(coeffs, x)
+        res = horner_method(a, x)
         if not res["success"]:
             return {"converged": False, "error": res["error"], "iterations": iterations}
 
@@ -83,14 +199,35 @@ def newton_horner_method(coeffs: list, x0: float, tol: float = 1e-6, max_iter: i
             "dpx": round(dpx, 8),
             "error_pct": round(err, 6),
         })
+        plot_steps.append({
+            "x": float(x),
+            "fx": float(px),
+            "slope": float(dpx),
+            "next_x": float(x_next),
+        })
 
         if err < tol or abs(px) < 1e-14:
-            final_eval = horner_method(coeffs, x_next)
+            final_eval = horner_method(a, x_next)
+            if not final_eval["success"]:
+                return {
+                    "converged": False,
+                    "error": final_eval["error"],
+                    "iterations": iterations,
+                }
+            plot = _build_poly_plot(
+                a,
+                plot_steps,
+                kind="newton_horner",
+                title=f"Newton-Horner: P(x) = {_format_poly_expr(a)}",
+                converged=True,
+                root=round(x_next, 8),
+            )
             return {
                 "converged": True,
                 "root": x_next,
                 "deflated_coeffs": final_eval["quotient_coeffs"],
                 "iterations": iterations,
+                "plot": plot,
             }
         x = x_next
 
@@ -98,14 +235,11 @@ def newton_horner_method(coeffs: list, x0: float, tol: float = 1e-6, max_iter: i
 
 
 def polynomial_deflation_method(coeffs: list, x0: float = 0.0, tol: float = 1e-6, max_iter: int = 100):
-    """
-    11. Deflación polinomial:
-    Encuentra todas las raíces reales posibles aplicando Newton-Horner y dividiendo
-    sintéticamente el polinomio grado por grado hasta reducirlo a grado 2 o menor.
-    """
-    current_coeffs = [float(c) for c in coeffs]
+    orig_coeffs = [float(c) for c in coeffs]
+    current_coeffs = list(orig_coeffs)
     roots_found = []
     deflation_stages = []
+    plot_steps = []
     stage = 1
 
     while len(current_coeffs) - 1 >= 3:
@@ -129,15 +263,28 @@ def polynomial_deflation_method(coeffs: list, x0: float = 0.0, tol: float = 1e-6
             "quotient_coeffs": new_coeffs,
             "iterations": nh["iterations"],
         })
+        plot_steps.append({
+            "label": f"Etapa {stage} (grado {len(current_coeffs) - 1}): r = {round(root, 6)}",
+            "x": float(root),
+            "fx": 0.0,
+            "next_x": float(root),
+            "stage_coeffs": list(current_coeffs),
+        })
 
         current_coeffs = new_coeffs
-        x0 = root  # Semilla inicial para el polinomio reducido
+        x0 = root
         stage += 1
 
-    # Resolver el polinomio residual (grado 2 o grado 1) de forma exacta
     deg = len(current_coeffs) - 1
     if deg == 2:
         a, b, c = current_coeffs[0], current_coeffs[1], current_coeffs[2]
+        if abs(a) < 1e-14:
+            return {
+                "converged": False,
+                "error": "Coeficiente líder nulo en el residual de grado 2",
+                "roots_found": roots_found,
+                "stages": deflation_stages,
+            }
         disc = cmath.sqrt(b**2 - 4 * a * c)
         r1 = (-b + disc) / (2 * a)
         r2 = (-b - disc) / (2 * a)
@@ -149,24 +296,67 @@ def polynomial_deflation_method(coeffs: list, x0: float = 0.0, tol: float = 1e-6
             "note": "Fórmula cuadrática directa sobre polinomio residual",
             "residual_coeffs": [round(x, 8) for x in current_coeffs],
         })
+        plot_steps.append({
+            "label": f"Residual grado 2: r₁ = {round(r1.real, 4)}, r₂ = {round(r2.real, 4)}",
+            "x": float(r1.real),
+            "fx": 0.0,
+            "next_x": float(r2.real),
+            "stage_coeffs": list(current_coeffs),
+        })
     elif deg == 1:
         a, b = current_coeffs[0], current_coeffs[1]
+        if abs(a) < 1e-14:
+            return {
+                "converged": False,
+                "error": "Coeficiente líder nulo en el residual de grado 1",
+                "roots_found": roots_found,
+                "stages": deflation_stages,
+            }
         r1 = -b / a
         roots_found.append({"real": round(r1, 8), "imag": 0.0})
+        deflation_stages.append({
+            "stage": stage,
+            "degree": 1,
+            "note": "Fórmula lineal directa sobre polinomio residual",
+            "residual_coeffs": [round(x, 8) for x in current_coeffs],
+        })
+        plot_steps.append({
+            "label": f"Residual grado 1: r = {round(r1, 6)}",
+            "x": float(r1),
+            "fx": 0.0,
+            "next_x": float(r1),
+            "stage_coeffs": list(current_coeffs),
+        })
+    elif deg == 0:
+        deflation_stages.append({
+            "stage": stage,
+            "degree": 0,
+            "note": "Residual constante sin raíces adicionales",
+            "residual_coeffs": [round(x, 8) for x in current_coeffs],
+        })
+
+    real_roots = [r["real"] for r in roots_found]
+    plot = _build_poly_plot(
+        orig_coeffs,
+        plot_steps,
+        kind="deflation",
+        title=f"Deflación Polinomial: P(x) = {_format_poly_expr(orig_coeffs)}",
+        converged=True,
+        root=real_roots[0] if real_roots else None,
+        extra_x=real_roots,
+    )
 
     return {
         "converged": True,
         "roots": roots_found,
         "stages": deflation_stages,
+        "plot": plot,
     }
 
 
 def aitken_delta2_method(g, x0: float, tol: float = 1e-6, max_iter: int = 100):
-    """
-    12. Aceleración Delta-cuadrado de Aitken (Δ²):
-    Acelera la convergencia de una sucesión de punto fijo x_{n+1} = g(x_n).
-    """
     iterations = []
+    plot_steps = []
     x = float(x0)
 
     for i in range(1, max_iter + 1):
@@ -178,7 +368,6 @@ def aitken_delta2_method(g, x0: float, tol: float = 1e-6, max_iter: int = 100):
 
         denom = x2 - 2.0 * x1 + x
         if abs(denom) < 1e-14:
-            # Si el denominador ya es prácticamente cero, x2 ya convergió
             iterations.append({
                 "iter": i,
                 "x0": round(x, 8),
@@ -187,7 +376,14 @@ def aitken_delta2_method(g, x0: float, tol: float = 1e-6, max_iter: int = 100):
                 "root_approx": round(x2, 8),
                 "error_pct": 0.0,
             })
-            return {"converged": True, "root": x2, "iterations": iterations}
+            plot_steps.append({
+                "x": float(x),
+                "fx": float(x1),
+                "x1": float(x1),
+                "x2": float(x2),
+                "next_x": float(x2),
+            })
+            break
 
         x_aitken = x - ((x1 - x) ** 2) / denom
         err = abs((x_aitken - x) / x_aitken) * 100 if x_aitken != 0 else abs(x_aitken - x)
@@ -200,10 +396,59 @@ def aitken_delta2_method(g, x0: float, tol: float = 1e-6, max_iter: int = 100):
             "root_approx": round(x_aitken, 8),
             "error_pct": round(err, 6),
         })
+        plot_steps.append({
+            "x": float(x),
+            "fx": float(x1),
+            "x1": float(x1),
+            "x2": float(x2),
+            "next_x": float(x_aitken),
+        })
 
         if err < tol:
-            return {"converged": True, "root": x_aitken, "iterations": iterations}
+            x = x_aitken
+            break
 
         x = x_aitken
 
-    return {"converged": False, "error": "Máximo de iteraciones alcanzado", "iterations": iterations}
+    if not plot_steps:
+        return {"converged": False, "error": "Máximo de iteraciones alcanzado", "iterations": iterations}
+
+    xs = [v for s in plot_steps for v in (s["x"], s["x1"], s["x2"], s["next_x"])]
+    low, high = min(xs), max(xs)
+    span = max(high - low, 1.5)
+    center = 0.5 * (low + high)
+    xmin, xmax = center - span * 0.75, center + span * 0.75
+
+    samples = []
+    for sx in np.linspace(xmin, xmax, 241):
+        try:
+            sy = float(g(float(sx)))
+            samples.append([float(sx), sy if math.isfinite(sy) else None])
+        except Exception:
+            samples.append([float(sx), None])
+
+    ys = [y for _, y in samples if y is not None] + xs + [0.0]
+    ymin, ymax = min(ys), max(ys)
+    yspan = max(ymax - ymin, 0.5)
+    ymin -= yspan * 0.1
+    ymax += yspan * 0.1
+
+    final_root = iterations[-1]["root_approx"]
+    converged = iterations[-1]["error_pct"] < tol or len(iterations) < max_iter
+
+    return {
+        "converged": converged,
+        "root": final_root,
+        "iterations": iterations,
+        "plot": {
+            "kind": "aitken",
+            "title": "Aceleración Aitken Δ²",
+            "expression": "",
+            "domain": [xmin, xmax],
+            "range": [ymin, ymax],
+            "samples": samples,
+            "steps": plot_steps,
+            "converged": converged,
+            "root": final_root,
+        },
+    }

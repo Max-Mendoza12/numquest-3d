@@ -7,9 +7,33 @@ export default function IterationControls({
 }) {
   const total = plot.steps.length
   const current = plot.steps[step]
-  const interpolation = ['lagrange', 'neville'].includes(plot.kind)
-  const integration = ['trapezoid', 'simpson_1_3', 'simpson_3_8'].includes(plot.kind)
-  const hasValue = interpolation || integration
+  const interpolation = [
+    'vandermonde',
+    'lagrange',
+    'neville',
+    'divided_differences',
+    'hermite',
+    'cubic_spline',
+  ].includes(plot.kind)
+  const integration = [
+    'trapezoid',
+    'simpson_1_3',
+    'simpson_3_8',
+    'romberg',
+    'adaptive',
+    'gaussian',
+  ].includes(plot.kind)
+  const odeOrSystem = [
+    'gauss_trivial',
+    'gauss_partial',
+    'gauss_scaled',
+    'euler',
+    'taylor2',
+    'modified_euler',
+    'midpoint',
+    'rk4',
+  ].includes(plot.kind)
+  const hasValue = interpolation || integration || odeOrSystem
 
   return (
     <section className="lab-panel iteration-panel">
@@ -21,13 +45,13 @@ export default function IterationControls({
             {' · '}{step + 1} de {total}
           </h3>
         </div>
-        <strong>{(hasValue ? current.value : current.next_x).toFixed(8)}</strong>
+        <strong>{Number(hasValue ? (current.value ?? 0) : (current.next_x ?? 0)).toFixed(8)}</strong>
       </div>
 
       {integration && (
         <div style={{ fontSize: '0.8rem', color: '#a5b4c8' }}>
           {`Intervalo [${Number(current.a.toPrecision(5))}, ${Number(current.b.toPrecision(5))}]`}
-          {' · Aporte: '}{current.contribution.toFixed(8)}
+          {' · Aporte: '}{Number(current.contribution ?? 0).toFixed(8)}
           {' · Integral acumulada'}
         </div>
       )}
@@ -35,8 +59,8 @@ export default function IterationControls({
       {interpolation && (
         <div style={{ fontSize: '0.8rem', color: '#a5b4c8' }}>
           {plot.kind === 'lagrange'
-            ? `Suma acumulada · Aporte: ${current.contribution.toFixed(8)}`
-            : 'Valor de la última fila para el orden seleccionado'}
+            ? `Suma acumulada · Aporte: ${Number(current.contribution ?? 0).toFixed(8)}`
+            : 'Aproximación acumulada para el paso seleccionado'}
           {plot.extrapolation && ' · Extrapolación'}
         </div>
       )}

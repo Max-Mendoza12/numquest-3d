@@ -29,6 +29,38 @@ def _sample_curve(eval_fn, x_min: float, x_max: float, num_samples: int = 100):
     return [{"x": round(float(x), 6), "y": round(float(eval_fn(x)), 6)} for x in grid]
 
 
+def _build_interpolation_plot(kind, xs, ys, eval_fn, x_eval, y_eval, steps, title):
+    xmin, xmax = float(xs[0]), float(xs[-1])
+    x_eval = float(x_eval)
+    y_eval = float(y_eval)
+    extrapolation = x_eval < xmin or x_eval > xmax
+
+    low = min(xmin, x_eval)
+    high = max(xmax, x_eval)
+    span = max(high - low, 1.0)
+    dom_min = low - span * 0.08
+    dom_max = high + span * 0.08
+
+    samples = [[float(x), float(eval_fn(x))] for x in np.linspace(dom_min, dom_max, 241)]
+    nodes = [[float(x), float(y)] for x, y in zip(xs, ys)]
+
+    all_y = [y for _, y in samples] + [y for _, y in nodes] + [y_eval, 0.0]
+    ymin, ymax = min(all_y), max(all_y)
+    yspan = max(ymax - ymin, 0.1)
+
+    return {
+        "kind": kind,
+        "title": title,
+        "domain": [dom_min, dom_max],
+        "range": [ymin - yspan * 0.08, ymax + yspan * 0.08],
+        "samples": samples,
+        "nodes": nodes,
+        "steps": steps,
+        "evaluation": [x_eval, y_eval],
+        "extrapolation": extrapolation,
+    }
+
+
 # ==========================================
 # 14. INTERPOLACIÓN DE VANDERMONDE
 # ==========================================
@@ -39,10 +71,9 @@ def vandermonde_interpolation(x_pts: list, y_pts: list, x_eval: float):
     xs, ys = data
     n = len(xs)
 
-    # Matriz de Vandermonde: V[i, j] = x_i^j (de grado 0 a n-1)
     V = np.vander(xs, increasing=True)
     try:
-        coeffs_asc = np.linalg.solve(V, ys)  # [a_0, a_1, ..., a_{n-1}]
+        coeffs_asc = np.linalg.solve(V, ys)
     except np.linalg.LinAlgError:
         return {"success": False, "error": "Matriz de Vandermonde singular o mal condicionada"}
 
@@ -52,6 +83,16 @@ def vandermonde_interpolation(x_pts: list, y_pts: list, x_eval: float):
     y_eval = float(poly_eval(x_eval))
     coeffs_desc = [round(float(c), 8) for c in reversed(coeffs_asc)]
 
+    plot_steps = []
+    acc_val = 0.0
+    for j in range(n):
+        acc_val += float(coeffs_asc[j]) * (float(x_eval) ** j)
+        plot_steps.append({
+            "label": f"Grado {j}: a_{j}·x^{j}",
+            "value": float(acc_val),
+            "node_indices": list(range(min(j + 1, n))),
+        })
+
     return {
         "success": True,
         "x_eval": x_eval,
@@ -59,93 +100,16 @@ def vandermonde_interpolation(x_pts: list, y_pts: list, x_eval: float):
         "coefficients_desc": coeffs_desc,
         "vandermonde_matrix": [[round(float(v), 6) for v in row] for row in V],
         "curve_points": _sample_curve(poly_eval, xs[0], xs[-1]),
+        "plot": _build_interpolation_plot(
+            "vandermonde", xs, ys, poly_eval, x_eval, y_eval,
+            plot_steps, f"Vandermonde · P({x_eval})"
+        ),
     }
 
 
 # ==========================================
 # 15. INTERPOLACIÓN DE LAGRANGE
 # ==========================================
-
-
-def _build_interpolation_plot(kind, evaluate, xs, ys,
-                              x_eval, y_eval, steps):
-    # Limitar el coste adicional de la visualizacion.
-    if len(xs) > 32 or not steps:
-        return None
-
-    nodes = [
-        [float(x), float(y)]
-        for x, y in zip(xs, ys)
-    ]
-
-    x_eval = float(x_eval)
-    y_eval = float(y_eval)
-
-    left = min(float(xs[0]), x_eval)
-    right = max(float(xs[-1]), x_eval)
-    span = right - left
-
-    if not np.isfinite(span) or span <= 0:
-        return None
-
-    samples = []
-
-    with np.errstate(all="ignore"):
-        for x in np.linspace(left, right, 241):
-            try:
-                y = float(evaluate(float(x)))
-            except (ArithmeticError, TypeError, ValueError):
-                return None
-
-            if not np.isfinite(y):
-                return None
-
-            samples.append([float(x), y])
-
-    values = [y for _, y in samples]
-    values.extend(float(y) for y in ys)
-    values.extend([y_eval, 0.0])
-
-    ymin, ymax = min(values), max(values)
-    padding = max(ymax - ymin, 0.1) * 0.08
-
-    domain = [
-        left - span * 0.05,
-        right + span * 0.05,
-    ]
-
-    yrange = [ymin - padding, ymax + padding]
-
-    if not np.all(np.isfinite(domain + yrange)):
-        return None
-
-    if domain[0] >= domain[1] or yrange[0] >= yrange[1]:
-        return None
-
-    for step in steps:
-        if not np.isfinite(step["value"]):
-            return None
-        if "contribution" in step:
-            if not np.isfinite(step["contribution"]):
-                return None
-
-    return {
-        "kind": kind,
-        "title": "Polinomio de Lagrange"
-            if kind == "lagrange"
-            else "Interpolación de Neville",
-        "domain": domain,
-        "range": yrange,
-        "samples": samples,
-        "nodes": nodes,
-        "evaluation": [x_eval, y_eval],
-        "extrapolation": bool(
-            x_eval < xs[0] or x_eval > xs[-1]
-        ),
-        "steps": steps,
-    }
-
-
 def lagrange_interpolation(x_pts: list, y_pts: list, x_eval: float):
     data, err = _validate_and_sort_points(x_pts, y_pts)
     if err:
@@ -164,7 +128,6 @@ def lagrange_interpolation(x_pts: list, y_pts: list, x_eval: float):
         return total
 
     basis_terms = []
-    plot_steps = []
     y_eval = 0.0
     for i in range(n):
         li = 1.0
@@ -173,13 +136,6 @@ def lagrange_interpolation(x_pts: list, y_pts: list, x_eval: float):
                 li *= (x_eval - xs[j]) / (xs[i] - xs[j])
         term_val = ys[i] * li
         y_eval += term_val
-
-        plot_steps.append({
-            "label": f"Término L_{i}",
-            "value": float(y_eval),
-            "contribution": float(term_val),
-            "node_indices": [i],
-        })
         basis_terms.append({
             "i": i,
             "x_i": round(float(xs[i]), 6),
@@ -188,16 +144,28 @@ def lagrange_interpolation(x_pts: list, y_pts: list, x_eval: float):
             "contribution": round(float(term_val), 8),
         })
 
+    plot_steps = []
+    acc_val = 0.0
+    for i in range(n):
+        term_val = float(ys[i]) * float(basis_terms[i]["L_i_at_x"])
+        acc_val += term_val
+        plot_steps.append({
+            "label": f"Base L_{i}(x)",
+            "contribution": term_val,
+            "value": acc_val,
+            "node_indices": [i],
+        })
+
     return {
         "success": True,
         "x_eval": x_eval,
         "y_eval": round(float(y_eval), 8),
         "basis_terms": basis_terms,
-        "plot": _build_interpolation_plot(
-            "lagrange", eval_lagrange, xs, ys,
-            x_eval, y_eval, plot_steps
-        ),
         "curve_points": _sample_curve(eval_lagrange, xs[0], xs[-1]),
+        "plot": _build_interpolation_plot(
+            "lagrange", xs, ys, eval_lagrange, x_eval, y_eval,
+            plot_steps, f"Polinomio de Lagrange · P({x_eval})"
+        ),
     }
 
 
@@ -225,31 +193,31 @@ def neville_interpolation(x_pts: list, y_pts: list, x_eval: float):
         for i in range(j, n):
             Q[i, j] = ((x_eval - xs[i - j]) * Q[i, j - 1] - (x_eval - xs[i]) * Q[i - 1, j - 1]) / (xs[i] - xs[i - j])
 
-    plot_steps = [
-        {
-            "label": f"Orden {j}",
-            "value": float(Q[n - 1, j]),
-            "order": j,
-            "node_indices": list(range(n - 1 - j, n)),
-        }
-        for j in range(n)
-    ]
-
     table = []
     for i in range(n):
         row = [round(float(Q[i, j]), 8) if j <= i else None for j in range(n)]
         table.append({"i": i, "x_i": round(float(xs[i]), 6), "values": row})
+
+    plot_steps = [
+        {
+            "label": f"Orden {j}",
+            "order": j,
+            "value": float(Q[n - 1, j]),
+            "node_indices": list(range(n - 1 - j, n)),
+        }
+        for j in range(n)
+    ]
 
     return {
         "success": True,
         "x_eval": x_eval,
         "y_eval": round(float(Q[n - 1, n - 1]), 8),
         "neville_table": table,
-        "plot": _build_interpolation_plot(
-            "neville", eval_neville, xs, ys,
-            x_eval, Q[n - 1, n - 1], plot_steps
-        ),
         "curve_points": _sample_curve(eval_neville, xs[0], xs[-1]),
+        "plot": _build_interpolation_plot(
+            "neville", xs, ys, eval_neville, x_eval, Q[n - 1, n - 1],
+            plot_steps, f"Método de Neville · P({x_eval})"
+        ),
     }
 
 
@@ -284,13 +252,35 @@ def divided_differences_interpolation(x_pts: list, y_pts: list, x_eval: float):
         row = [round(float(dd[i, j]), 8) if j < n - i else None for j in range(n)]
         table.append({"i": i, "x_i": round(float(xs[i]), 6), "differences": row})
 
+    y_eval = float(eval_newton(x_eval))
+    plot_steps = []
+    acc_val = float(newton_coeffs[0])
+    prod = 1.0
+    plot_steps.append({
+        "label": "Orden 0: f[x₀]",
+        "value": acc_val,
+        "node_indices": [0],
+    })
+    for j in range(1, n):
+        prod *= (float(x_eval) - float(xs[j - 1]))
+        acc_val += float(newton_coeffs[j]) * prod
+        plot_steps.append({
+            "label": f"Orden {j}: +f[x₀..x_{j}]",
+            "value": acc_val,
+            "node_indices": list(range(j + 1)),
+        })
+
     return {
         "success": True,
         "x_eval": x_eval,
-        "y_eval": round(float(eval_newton(x_eval)), 8),
+        "y_eval": round(y_eval, 8),
         "newton_coefficients": [round(float(c), 8) for c in newton_coeffs],
         "divided_diff_table": table,
         "curve_points": _sample_curve(eval_newton, xs[0], xs[-1]),
+        "plot": _build_interpolation_plot(
+            "divided_differences", xs, ys, eval_newton, x_eval, y_eval,
+            plot_steps, f"Diferencias Divididas · P({x_eval})"
+        ),
     }
 
 
@@ -331,12 +321,35 @@ def hermite_interpolation(x_pts: list, y_pts: list, dy_pts: list, x_eval: float)
             result += hermite_coeffs[j] * prod
         return result
 
+    y_eval = float(eval_hermite(x_eval))
+    plot_steps = []
+    acc_val = float(hermite_coeffs[0])
+    prod = 1.0
+    plot_steps.append({
+        "label": "Paso 0: H₀",
+        "value": acc_val,
+        "node_indices": [0],
+    })
+    for j in range(1, m):
+        prod *= (float(x_eval) - float(z[j - 1]))
+        acc_val += float(hermite_coeffs[j]) * prod
+        active_nodes = sorted(list(set(k // 2 for k in range(j + 1))))
+        plot_steps.append({
+            "label": f"Paso {j}: orden {j}",
+            "value": acc_val,
+            "node_indices": active_nodes,
+        })
+
     return {
         "success": True,
         "x_eval": x_eval,
-        "y_eval": round(float(eval_hermite(x_eval)), 8),
+        "y_eval": round(y_eval, 8),
         "hermite_coefficients": [round(float(c), 8) for c in hermite_coeffs],
         "curve_points": _sample_curve(eval_hermite, xs[0], xs[-1]),
+        "plot": _build_interpolation_plot(
+            "hermite", xs, ys, eval_hermite, x_eval, y_eval,
+            plot_steps, f"Interpolación de Hermite · H({x_eval})"
+        ),
     }
 
 
@@ -351,17 +364,15 @@ def cubic_spline_interpolation(
     fp0: float = 0.0,
     fpn: float = 0.0,
 ):
-    """
-    boundary_type: 'natural' (S''(x_0) = S''(x_n) = 0) o 'clamped' / 'sujeto' (S'(x_0) = fp0, S'(x_n) = fpn)
-    Cada tramo i en [x_i, x_{i+1}] tiene forma:
-    S_i(x) = a_i + b_i*(x - x_i) + c_i*(x - x_i)^2 + d_i*(x - x_i)^3
-    """
     data, err = _validate_and_sort_points(x_pts, y_pts)
     if err:
         return {"success": False, "error": err}
     xs, ys = data
-    n = len(xs) - 1  # Número de subintervalos
+    n = len(xs) - 1
     h = np.diff(xs)
+
+    if n < 1:
+        return {"success": False, "error": "Se requieren al menos 2 puntos para el spline"}
 
     A = np.zeros((n + 1, n + 1), dtype=float)
     rhs = np.zeros(n + 1, dtype=float)
@@ -387,7 +398,11 @@ def cubic_spline_interpolation(
         A[n, n] = 1.0
         applied_type = "natural"
 
-    c = np.linalg.solve(A, rhs)
+    try:
+        c = np.linalg.solve(A, rhs)
+    except np.linalg.LinAlgError:
+        return {"success": False, "error": "Sistema del spline singular o mal condicionado"}
+
     a = ys[:-1].copy()
     b = np.zeros(n, dtype=float)
     d = np.zeros(n, dtype=float)
@@ -416,11 +431,25 @@ def cubic_spline_interpolation(
         dx = val - xs[idx]
         return a[idx] + b[idx] * dx + c[idx] * (dx ** 2) + d[idx] * (dx ** 3)
 
+    y_eval = float(eval_spline(x_eval))
+    plot_steps = []
+    for i in range(n):
+        xm = 0.5 * (float(xs[i]) + float(xs[i + 1]))
+        plot_steps.append({
+            "label": f"Tramo S_{i}(x) [{round(float(xs[i]), 2)}, {round(float(xs[i + 1]), 2)}]",
+            "value": float(eval_spline(xm)),
+            "node_indices": [i, i + 1],
+        })
+
     return {
         "success": True,
         "boundary_type": applied_type,
         "x_eval": x_eval,
-        "y_eval": round(float(eval_spline(x_eval)), 8),
+        "y_eval": round(y_eval, 8),
         "segments": segments,
         "curve_points": _sample_curve(eval_spline, xs[0], xs[-1]),
+        "plot": _build_interpolation_plot(
+            "cubic_spline", xs, ys, eval_spline, x_eval, y_eval,
+            plot_steps, f"Spline Cúbico ({applied_type}) · S({x_eval})"
+        ),
     }

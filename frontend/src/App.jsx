@@ -27,12 +27,39 @@ const CATEGORY_LABELS = {
 const SUPPORTED_PLOT_KINDS = [
   'newton',
   'bisection',
+  'false_position',
+  'fixed_point',
+  'newton_multiple',
   'secant',
+  'steffensen',
+  'muller',
+  'horner',
+  'newton_horner',
+  'deflation',
+  'aitken',
+  'bairstow',
+  'vandermonde',
   'lagrange',
   'neville',
+  'divided_differences',
+  'hermite',
+  'cubic_spline',
+  'diff',
+  'richardson',
   'trapezoid',
   'simpson_1_3',
   'simpson_3_8',
+  'romberg',
+  'adaptive',
+  'gaussian',
+  'gauss_trivial',
+  'gauss_partial',
+  'gauss_scaled',
+  'euler',
+  'taylor2',
+  'modified_euler',
+  'midpoint',
+  'rk4',
 ]
 
 function WorkspaceScene(props) {
@@ -46,7 +73,7 @@ function WorkspaceScene(props) {
   if (inVR || (!inAR && props.immersivePreview)) {
     return (
       <ImmersiveLab
-      methodLabel={props.methodLabel}
+        methodLabel={props.methodLabel}
         plot={supportedPlot}
         step={props.step}
         playing={props.playing}
@@ -245,6 +272,7 @@ export default function App() {
                   immersivePreview={immersivePreview}
                   category={categoryId}
                   result={result}
+                  methodLabel={formProps.currentMethodObj.label}
                   titleLabel={displayedTitle}
                   step={step}
                   playing={playing}

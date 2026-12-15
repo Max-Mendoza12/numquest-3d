@@ -57,8 +57,22 @@ const INTERPOLATION_EXAMPLES = [
   },
 ]
 
+const INTERPOLATION_METHODS = [
+  'vandermonde',
+  'lagrange',
+  'neville',
+  'divided_differences',
+  'hermite',
+  'cubic_spline',
+]
+
 const INTEGRATION_METHODS = [
-  'trapezoid', 'simpson_1_3', 'simpson_3_8',
+  'trapezoid',
+  'simpson_1_3',
+  'simpson_3_8',
+  'romberg',
+  'adaptive',
+  'gaussian',
 ]
 
 const INTEGRATION_EXAMPLES = [
@@ -125,7 +139,7 @@ export default function SpatialLab({
   const [family, setFamily] = useState(
     INTEGRATION_METHODS.includes(plot?.kind)
       ? 'integration'
-      : ['lagrange', 'neville'].includes(plot?.kind)
+      : INTERPOLATION_METHODS.includes(plot?.kind)
         ? 'interpolation' : 'roots'
   )
 
@@ -138,7 +152,7 @@ export default function SpatialLab({
   const current = plot?.steps?.[step]
   const isBisection = plot?.kind === 'bisection'
   const isSecant = plot?.kind === 'secant'
-  const isInterpolation = ['lagrange', 'neville'].includes(plot?.kind)
+  const isInterpolation = INTERPOLATION_METHODS.includes(plot?.kind)
   const isIntegration = INTEGRATION_METHODS.includes(plot?.kind)
 
   const formula = isBisection
@@ -322,7 +336,7 @@ export default function SpatialLab({
             <Label position={[0, -0.09, 0.04]}>
               {plot.kind === 'lagrange'
                 ? 'Suma acumulada'
-                : 'Última fila de Neville'}
+                : 'Aproximación en paso'}
             </Label>
 
             <Label position={[0, -0.17, 0.04]} color="#fbbf24" size={0.048}>
@@ -332,13 +346,13 @@ export default function SpatialLab({
             <Label position={[0, -0.28, 0.04]}>
               {plot.kind === 'lagrange'
                 ? `Aporte: ${number(current.contribution)}`
-                : `Nodos: ${current.node_indices.length}`}
+                : `Nodos: ${current.node_indices?.length ?? 0}`}
             </Label>
 
             <Label position={[0, -0.39, 0.04]} color="#a78bfa">
               {plot.kind === 'lagrange'
                 ? 'P(x) = suma de y_i * L_i(x)'
-                : 'Interpolación por orden creciente'}
+                : 'Construcción del polinomio'}
             </Label>
           </>
         ) : current ? (
@@ -353,7 +367,7 @@ export default function SpatialLab({
               size={0.054}
               width={0.54}
             >
-              {number(plot.root ?? plot.steps.at(-1).next_x)}
+              {number(plot.root ?? plot.steps.at(-1)?.value ?? plot.steps.at(-1)?.next_x ?? 0)}
             </Label>
 
             <Label position={[0, 0.12, 0.04]} color="#a78bfa">

@@ -1,19 +1,129 @@
+import math
 import numpy as np
 import sympy as sp
-from core.parser import parse_math_expression
+
+
+def _build_linear_system_plot(A: np.ndarray, b: np.ndarray, x_sol: np.ndarray, steps_raw: list, mode: str):
+    n = len(x_sol)
+    mode_labels = {
+        "trivial": "Gauss Trivial",
+        "partial": "Gauss Pivoteo Parcial",
+        "scaled": "Gauss Pivoteo Escalado",
+    }
+    title = f"{mode_labels.get(mode, 'Eliminación Gaussiana')} · Solución ({n}×{n})"
+
+    # Perfil de incógnitas x_1 .. x_n como curva discreta
+    samples = [[float(i + 1), float(x_sol[i])] for i in range(n)]
+
+    # Si es 2x2 y no vertical, superponer las dos rectas del sistema en torno a la solución
+    if n == 2 and abs(A[0, 1]) > 1e-12 and abs(A[1, 1]) > 1e-12:
+        cx, cy = float(x_sol[0]), float(x_sol[1])
+        span = max(abs(cx), abs(cy), 2.0) * 1.4
+        xmin, xmax = cx - span, cx + span
+        xs_line = np.linspace(xmin, xmax, 120)
+        line1 = [[float(xv), float((b[0] - A[0, 0] * xv) / A[0, 1])] for xv in xs_line]
+        line2 = [[float(xv), float((b[1] - A[1, 0] * xv) / A[1, 1])] for xv in xs_line]
+        samples = line1 + [[float(xmax), None]] + line2
+    else:
+        xmin = 0.5
+        xmax = float(n) + 0.5
+
+    all_y = [y for _, y in samples if y is not None] + [float(v) for v in x_sol] + [0.0]
+    ymin, ymax = min(all_y), max(all_y)
+    yspan = max(ymax - ymin, 1.0)
+
+    plot_steps = []
+    for idx, st in enumerate(steps_raw):
+        U = np.array(st["augmented_matrix"], dtype=float)
+        diag_pivot = float(U[idx, idx]) if idx < n else float(x_sol[-1])
+        target_x = float(x_sol[0]) if n == 2 else float(idx + 1)
+        target_y = float(x_sol[1]) if n == 2 else float(x_sol[min(idx, n - 1)])
+        plot_steps.append({
+            "label": f"Paso {st['step']}: Pivote fila {st['pivot_row_selected']} = {round(diag_pivot, 6)}",
+            "x": float(idx + 1) if n != 2 else float(xmin + (xmax - xmin) * (idx + 1) / (len(steps_raw) + 1)),
+            "fx": diag_pivot,
+            "slope": 0.0,
+            "next_x": target_x,
+            "value": target_y,
+        })
+
+    # Paso final mostrando el vector solución completo
+    sol_summary = ", ".join(f"x{i+1}={round(float(v), 5)}" for i, v in enumerate(x_sol))
+    plot_steps.append({
+        "label": f"Solución: {sol_summary}",
+        "x": float(x_sol[0]) if n == 2 else float(n),
+        "fx": float(x_sol[1]) if n == 2 else float(x_sol[-1]),
+        "slope": 0.0,
+        "next_x": float(x_sol[0]) if n == 2 else float(n),
+        "value": float(x_sol[1]) if n == 2 else float(x_sol[-1]),
+    })
+
+    return {
+        "kind": f"gauss_{mode}",
+        "title": title,
+        "expression": "",
+        "domain": [float(xmin), float(xmax)],
+        "range": [float(ymin - yspan * 0.12), float(ymax + yspan * 0.12)],
+        "samples": samples,
+        "steps": plot_steps,
+        "converged": True,
+        "root": float(x_sol[0]),
+    }
+
+
+def _build_ode_plot(kind: str, expr_str: str, trajectory: list, method_title: str):
+    ts = [float(pt["t"]) for pt in trajectory]
+    ys = [float(pt["y"]) for pt in trajectory]
+
+    tmin, tmax = min(ts), max(ts)
+    tspan = max(tmax - tmin, 0.5)
+    ymin, ymax = min(ys + [0.0]), max(ys + [0.0])
+    yspan = max(ymax - ymin, 0.5)
+
+    samples = [[t, y] for t, y in zip(ts, ys)]
+    plot_steps = []
+
+    for i in range(1, len(trajectory)):
+        t_prev, y_prev = ts[i - 1], ys[i - 1]
+        t_curr, y_curr = ts[i], ys[i]
+        dt = t_curr - t_prev
+        slope = (y_curr - y_prev) / dt if abs(dt) > 1e-14 else 0.0
+        plot_steps.append({
+            "label": f"Paso {i}: t = {round(t_curr, 5)} · y = {round(y_curr, 6)}",
+            "x": t_prev,
+            "fx": y_prev,
+            "slope": float(slope),
+            "next_x": t_curr,
+            "value": y_curr,
+        })
+
+    if not plot_steps:
+        plot_steps.append({
+            "label": f"Inicial: t = {ts[0]} · y = {ys[0]}",
+            "x": ts[0],
+            "fx": ys[0],
+            "slope": 0.0,
+            "next_x": ts[0],
+            "value": ys[0],
+        })
+
+    return {
+        "kind": kind,
+        "title": f"{method_title} · dy/dt = {expr_str}",
+        "expression": expr_str,
+        "domain": [float(tmin - tspan * 0.05), float(tmax + tspan * 0.05)],
+        "range": [float(ymin - yspan * 0.12), float(ymax + yspan * 0.12)],
+        "samples": samples,
+        "steps": plot_steps,
+        "converged": True,
+        "root": float(ys[-1]),
+    }
 
 
 # ==========================================
 # 28. ELIMINACIÓN GAUSSIANA (TRIVIAL, PARCIAL Y ESCALADO)
 # ==========================================
 def gaussian_elimination(A_matrix: list, b_vector: list, pivoting: str = "partial"):
-    """
-    Resuelve el sistema lineal A * x = b mediante Eliminación Gaussiana.
-    pivoting:
-      - 'trivial' : sin intercambio de filas (solo falla si el pivote es 0)
-      - 'partial' : pivoteo parcial (mayor valor absoluto en la columna)
-      - 'scaled'  : pivoteo parcial escalado (max |a_{ik}| / s_i)
-    """
     A = np.array(A_matrix, dtype=float)
     b = np.array(b_vector, dtype=float)
 
@@ -27,7 +137,6 @@ def gaussian_elimination(A_matrix: list, b_vector: list, pivoting: str = "partia
     mode = pivoting.strip().lower()
     steps = []
 
-    # Factores de escala por fila (para pivoteo escalado)
     scale_factors = np.max(np.abs(A), axis=1)
     if mode == "scaled" and np.any(scale_factors == 0):
         return {"success": False, "error": "Fila nula detectada; el sistema es singular"}
@@ -73,7 +182,6 @@ def gaussian_elimination(A_matrix: list, b_vector: list, pivoting: str = "partia
     if abs(M[n - 1, n - 1]) < 1e-14:
         return {"success": False, "error": "Sistema singular o con infinitas soluciones", "steps": steps}
 
-    # Sustitución hacia atrás
     x = np.zeros(n, dtype=float)
     for i in range(n - 1, -1, -1):
         sum_ax = np.dot(M[i, i + 1:n], x[i + 1:n])
@@ -85,6 +193,7 @@ def gaussian_elimination(A_matrix: list, b_vector: list, pivoting: str = "partia
         "solution": [round(float(val), 8) for val in x],
         "upper_triangular_augmented": [[round(float(val), 8) for val in row] for row in M],
         "steps": steps,
+        "plot": _build_linear_system_plot(A, b, x, steps, mode),
     }
 
 
@@ -93,9 +202,8 @@ def gaussian_elimination(A_matrix: list, b_vector: list, pivoting: str = "partia
 # ==========================================
 def _compile_ode_function(expr_str: str):
     t_sym, y_sym = sp.symbols("t y")
-    sym_expr = parse_math_expression(
-        expr_str, {"t": t_sym, "y": y_sym}
-    )
+    clean_expr = expr_str.replace("^", "**")
+    sym_expr = sp.sympify(clean_expr)
     f_num = sp.lambdify((t_sym, y_sym), sym_expr, modules=["numpy"])
     return f_num, sym_expr, t_sym, y_sym
 
@@ -133,6 +241,7 @@ def euler_ode(expr_str: str, t0: float, y0: float, tf: float, n_steps: int = 20)
         "final_t": round(t, 8),
         "final_y": round(y, 8),
         "trajectory": trajectory,
+        "plot": _build_ode_plot("euler", expr_str, trajectory, "Método de Euler"),
     }
 
 
@@ -140,10 +249,6 @@ def euler_ode(expr_str: str, t0: float, y0: float, tf: float, n_steps: int = 20)
 # 30. MÉTODO DE TAYLOR DE ORDEN 2
 # ==========================================
 def taylor_order2_ode(expr_str: str, t0: float, y0: float, tf: float, n_steps: int = 20):
-    """
-    y_{i+1} = y_i + h*f(t_i, y_i) + (h^2 / 2)*f'(t_i, y_i)
-    donde f'(t, y) = df/dt + (df/dy)*f(t, y) calculada simbólicamente con SymPy.
-    """
     if n_steps < 1:
         return {"success": False, "error": "n_steps debe ser al menos 1"}
     try:
@@ -180,6 +285,7 @@ def taylor_order2_ode(expr_str: str, t0: float, y0: float, tf: float, n_steps: i
         "final_t": round(t, 8),
         "final_y": round(y, 8),
         "trajectory": trajectory,
+        "plot": _build_ode_plot("taylor2", expr_str, trajectory, "Taylor Orden 2"),
     }
 
 
@@ -220,6 +326,7 @@ def modified_euler_ode(expr_str: str, t0: float, y0: float, tf: float, n_steps: 
         "final_t": round(t, 8),
         "final_y": round(y, 8),
         "trajectory": trajectory,
+        "plot": _build_ode_plot("modified_euler", expr_str, trajectory, "Euler Modificado (Heun)"),
     }
 
 
@@ -258,6 +365,7 @@ def midpoint_ode(expr_str: str, t0: float, y0: float, tf: float, n_steps: int = 
         "final_t": round(t, 8),
         "final_y": round(y, 8),
         "trajectory": trajectory,
+        "plot": _build_ode_plot("midpoint", expr_str, trajectory, "Punto Medio"),
     }
 
 
@@ -302,4 +410,5 @@ def rk4_ode(expr_str: str, t0: float, y0: float, tf: float, n_steps: int = 20):
         "final_t": round(t, 8),
         "final_y": round(y, 8),
         "trajectory": trajectory,
+        "plot": _build_ode_plot("rk4", expr_str, trajectory, "Runge-Kutta 4 (RK4)"),
     }

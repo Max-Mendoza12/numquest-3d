@@ -24,6 +24,12 @@ function Point({ position, color, radius = 0.065 }) {
 }
 
 export function NewtonPlot({ plot, step = 0, width = 5.4 }) {
+  const index = Math.min(
+    Math.max(step, 0),
+    plot.steps.length - 1
+  )
+  const active = plot.steps[index]
+
   const geometry = useMemo(() => {
     const [xmin, xmax] = plot.domain
     const [ymin, ymax] = plot.range
@@ -31,10 +37,11 @@ export function NewtonPlot({ plot, step = 0, width = 5.4 }) {
     const X = x => -width / 2 + width * ((x - xmin) / (xmax - xmin))
     const Y = y => -1.65 + 3.3 * ((y - ymin) / (ymax - ymin))
 
+    const activeSamples = active?.samples ?? plot.samples
     const segments = []
     let current = []
 
-    for (const [x, y] of plot.samples) {
+    for (const [x, y] of activeSamples) {
       if (!Number.isFinite(y)) {
         if (current.length > 1) segments.push(current)
         current = []
@@ -43,7 +50,6 @@ export function NewtonPlot({ plot, step = 0, width = 5.4 }) {
 
       const point = [X(x), Y(y), 0]
 
-      // Evitar unir saltos verticales grandes.
       if (
         current.length &&
         Math.abs(point[1] - current.at(-1)[1]) > 1.2
@@ -68,37 +74,53 @@ export function NewtonPlot({ plot, step = 0, width = 5.4 }) {
     )
 
     return { X, Y, segments, xTicks, yTicks, xmin, xmax, ymin, ymax }
-  }, [plot, width])
+  }, [plot, active, width])
 
-  const { X, Y, segments, xTicks, yTicks } = geometry
+  const { X, Y, segments, xTicks, yTicks, xmin, xmax, ymin, ymax } = geometry
 
-  const index = Math.min(
-    Math.max(step, 0),
-    plot.steps.length - 1
-  )
-
-  const active = plot.steps[index]
   const isBisection = plot.kind === 'bisection'
+  const isFalsePosition = plot.kind === 'false_position'
+  const isBracket = isBisection || isFalsePosition
+  const isFixedPoint = ['fixed_point', 'aitken'].includes(plot.kind)
+  const isAitken = plot.kind === 'aitken'
   const isSecant = plot.kind === 'secant'
-  const isInterpolation = ['lagrange', 'neville'].includes(plot.kind)
-  const isIntegration = ['trapezoid', 'simpson_1_3', 'simpson_3_8'].includes(plot.kind)
+  const isSteffensen = plot.kind === 'steffensen'
+  const isMuller = ['muller', 'horner', 'bairstow'].includes(plot.kind)
+  const isInterpolation = [
+    'vandermonde',
+    'lagrange',
+    'neville',
+    'divided_differences',
+    'hermite',
+    'cubic_spline',
+  ].includes(plot.kind)
+  const isIntegration = [
+    'trapezoid',
+    'simpson_1_3',
+    'simpson_3_8',
+    'romberg',
+    'adaptive',
+    'gaussian',
+  ].includes(plot.kind)
   const isRoot = !isInterpolation && !isIntegration
 
   const format = n => Number(n.toPrecision(4)).toString()
 
   const point = !isRoot
-    ? null : [X(active.x), Y(active.fx), 0.04]
+    ? null
+    : [X(active.x), Y(active.fx), 0.04]
 
   const next = !isRoot
-    ? null : [X(active.next_x), Y(0), 0.04]
+    ? null
+    : isFixedPoint
+      ? [X(active.next_x), Y(active.next_x), 0.04]
+      : [X(active.next_x), Y(0), 0.04]
 
   const finalStep = index === plot.steps.length - 1
 
-  const { xmin, xmax, ymin, ymax } = geometry
-
   let tangent = null
 
-  if (isRoot && !isBisection && Number.isFinite(active.slope) && active.slope !== 0) {
+  if (isRoot && !isBracket && !isFixedPoint && plot.kind !== 'muller' && plot.kind !== 'bairstow' && Number.isFinite(active.slope) && active.slope !== 0) {
     const tx1 = active.x + (ymin - active.fx) / active.slope
     const tx2 = active.x + (ymax - active.fx) / active.slope
 
@@ -114,6 +136,25 @@ export function NewtonPlot({ plot, step = 0, width = 5.4 }) {
       ]
     }
   }
+
+  const identityLine = useMemo(() => {
+    if (!isFixedPoint) return null
+    const lo = Math.max(xmin, ymin)
+    const hi = Math.min(xmax, ymax)
+    if (lo >= hi) return null
+    return [
+      [X(lo), Y(lo), 0.015],
+      [X(hi), Y(hi), 0.015],
+    ]
+  }, [isFixedPoint, xmin, xmax, ymin, ymax, X, Y])
+
+  const mullerParabola = useMemo(() => {
+    if (!isMuller || !Array.isArray(active?.parabola)) return null
+    const pts = active.parabola
+      .filter(([px, py]) => Number.isFinite(px) && Number.isFinite(py) && px >= xmin && px <= xmax && py >= ymin && py <= ymax)
+      .map(([px, py]) => [X(px), Y(py), 0.035])
+    return pts.length > 1 ? pts : null
+  }, [isMuller, active, xmin, xmax, ymin, ymax, X, Y])
 
   return (
     <group>
@@ -169,7 +210,7 @@ export function NewtonPlot({ plot, step = 0, width = 5.4 }) {
         lineWidth={2}
       />
 
-      {geometry.xmin <= 0 && geometry.xmax >= 0 && (
+      {xmin <= 0 && xmax >= 0 && (
         <Line
           points={[[X(0), -1.65, 0.01], [X(0), 1.65, 0.01]]}
           color={COLORS.axis}
@@ -230,95 +271,197 @@ export function NewtonPlot({ plot, step = 0, width = 5.4 }) {
         </group>
       ) : (
         <>
-      {isBisection && (
-        <group>
-          <mesh position={[
-            (X(active.a) + X(active.b)) / 2,
-            0,
-            -0.015
-          ]}>
-            <planeGeometry args={[
-              Math.abs(X(active.b) - X(active.a)),
-              3.3
-            ]} />
-            <meshBasicMaterial
-              color="#a78bfa"
-              transparent
-              opacity={0.18}
-              depthWrite={false}
-            />
-          </mesh>
+          {isBracket && (
+            <group>
+              <mesh position={[
+                (X(active.a) + X(active.b)) / 2,
+                0,
+                -0.015
+              ]}>
+                <planeGeometry args={[
+                  Math.abs(X(active.b) - X(active.a)),
+                  3.3
+                ]} />
+                <meshBasicMaterial
+                  color="#a78bfa"
+                  transparent
+                  opacity={0.18}
+                  depthWrite={false}
+                />
+              </mesh>
 
-          {[active.a, active.b].map((x, i) => (
+              {[active.a, active.b].map((x, i) => (
+                <Line
+                  key={i}
+                  points={[[X(x), -1.65, 0.02], [X(x), 1.65, 0.02]]}
+                  color={COLORS.iteration}
+                  dashed
+                  dashSize={0.08}
+                  gapSize={0.05}
+                  lineWidth={2}
+                />
+              ))}
+
+              <Point
+                position={[X(active.a), Y(active.fa), 0.04]}
+                color={COLORS.iteration}
+              />
+              <Point
+                position={[X(active.b), Y(active.fb), 0.04]}
+                color={COLORS.iteration}
+              />
+
+              {isFalsePosition && (
+                <Line
+                  points={[
+                    [X(active.a), Y(active.fa), 0.035],
+                    [X(active.b), Y(active.fb), 0.035],
+                  ]}
+                  color={COLORS.tangent}
+                  dashed
+                  dashSize={0.10}
+                  gapSize={0.06}
+                  lineWidth={2.5}
+                />
+              )}
+            </group>
+          )}
+
+          {isFixedPoint && (
+            <group>
+              {identityLine && (
+                <Line
+                  points={identityLine}
+                  color={COLORS.axis}
+                  dashed
+                  dashSize={0.10}
+                  gapSize={0.06}
+                  lineWidth={1.8}
+                />
+              )}
+
+              {isAitken && Number.isFinite(active.x1) && Number.isFinite(active.x2) ? (
+                <>
+                  <Line
+                    points={[
+                      [X(active.x), Y(active.x), 0.035],
+                      [X(active.x), Y(active.x1), 0.035],
+                      [X(active.x1), Y(active.x1), 0.035],
+                      [X(active.x1), Y(active.x2), 0.035],
+                      [X(active.x2), Y(active.x2), 0.035],
+                    ]}
+                    color={COLORS.iteration}
+                    lineWidth={2.0}
+                  />
+                  <Line
+                    points={[
+                      [X(active.x2), Y(active.x2), 0.04],
+                      [X(active.next_x), Y(active.next_x), 0.04],
+                    ]}
+                    color={COLORS.tangent}
+                    dashed
+                    dashSize={0.08}
+                    gapSize={0.04}
+                    lineWidth={2.5}
+                  />
+                </>
+              ) : (
+                <Line
+                  points={[
+                    [X(active.x), Y(active.x), 0.035],
+                    [X(active.x), Y(active.fx), 0.035],
+                    [X(active.next_x), Y(active.next_x), 0.035],
+                  ]}
+                  color={COLORS.tangent}
+                  lineWidth={2.5}
+                />
+              )}
+            </group>
+          )}
+
+          {tangent && (
             <Line
-              key={i}
-              points={[[X(x), -1.65, 0.02], [X(x), 1.65, 0.02]]}
+              points={tangent}
+              color={COLORS.tangent}
+              dashed
+              dashSize={0.10}
+              gapSize={0.06}
+              lineWidth={2.5}
+            />
+          )}
+
+          {isSecant && (
+            <Point
+              position={[
+                X(active.previous_x),
+                Y(active.previous_fx),
+                0.04
+              ]}
+              color={COLORS.iteration}
+            />
+          )}
+
+          {isSteffensen && Number.isFinite(active.aux_x) && Number.isFinite(active.aux_fx) && (
+            <Point
+              position={[
+                X(active.aux_x),
+                Y(active.aux_fx),
+                0.04
+              ]}
+              color={COLORS.iteration}
+            />
+          )}
+
+          {isMuller && (
+            <group>
+              {mullerParabola && (
+                <Line
+                  points={mullerParabola}
+                  color={COLORS.tangent}
+                  dashed
+                  dashSize={0.09}
+                  gapSize={0.05}
+                  lineWidth={2.4}
+                />
+              )}
+              {[active.p0, active.p1, active.p2]
+                .filter(Boolean)
+                .map((pt, i) => (
+                  <Point
+                    key={i}
+                    position={[X(pt[0]), Y(pt[1]), 0.04]}
+                    color={COLORS.iteration}
+                  />
+                ))}
+            </group>
+          )}
+
+          {!isFixedPoint && (
+            <Line
+              points={[
+                [X(active.x), Y(0), 0.025],
+                point
+              ]}
               color={COLORS.iteration}
               dashed
-              dashSize={0.08}
-              gapSize={0.05}
-              lineWidth={2}
+              dashSize={0.07}
+              gapSize={0.04}
+              lineWidth={1.5}
             />
-          ))}
+          )}
 
           <Point
-            position={[X(active.a), Y(active.fa), 0.04]}
+            position={point}
             color={COLORS.iteration}
           />
+
           <Point
-            position={[X(active.b), Y(active.fb), 0.04]}
-            color={COLORS.iteration}
+            position={next}
+            color={finalStep && plot.converged
+              ? COLORS.root
+              : COLORS.tangent}
+            radius={0.08}
           />
-        </group>
-      )}
-
-      {tangent && (
-        <Line
-          points={tangent}
-          color={COLORS.tangent}
-          dashed
-          dashSize={0.10}
-          gapSize={0.06}
-          lineWidth={2.5}
-        />
-      )}
-
-      {isSecant && (
-        <Point
-          position={[
-            X(active.previous_x),
-            Y(active.previous_fx),
-            0.04
-          ]}
-          color={COLORS.iteration}
-        />
-      )}
-
-      <Line
-        points={[
-          [X(active.x), Y(0), 0.025],
-          point
-        ]}
-        color={COLORS.iteration}
-        dashed
-        dashSize={0.07}
-        gapSize={0.04}
-        lineWidth={1.5}
-      />
-
-      <Point
-        position={point}
-        color={COLORS.iteration}
-      />
-
-      <Point
-        position={next}
-        color={finalStep && plot.converged
-          ? COLORS.root
-          : COLORS.tangent}
-        radius={0.08}
-      />
-
         </>
       )}
 
@@ -328,7 +471,7 @@ export function NewtonPlot({ plot, step = 0, width = 5.4 }) {
         color={COLORS.curve}
         maxWidth={width}
       >
-        {plot.title ?? `f(x) = ${plot.expression}`}
+        {plot.title ?? `${isFixedPoint ? 'g(x)' : 'f(x)'} = ${plot.expression}`}
       </Text>
 
       <Text
@@ -336,9 +479,11 @@ export function NewtonPlot({ plot, step = 0, width = 5.4 }) {
         fontSize={0.15}
         color={COLORS.iteration}
       >
-        {isInterpolation || isIntegration
-          ? `${active.label}: ${active.value.toFixed(8)}`
-          : `Iteración ${index + 1}: x = ${active.next_x.toFixed(8)}`}
+        {active.label
+          ? active.label
+          : isInterpolation || isIntegration
+            ? `${active.label}: ${active.value.toFixed(8)}`
+            : `Iteración ${index + 1}: x = ${active.next_x.toFixed(8)}`}
       </Text>
 
       <Text

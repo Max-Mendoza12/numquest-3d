@@ -47,22 +47,22 @@ def bisection_method(f, a: float, b: float, tol: float = 1e-6, max_iter: int = 1
         err = abs((c - c_old) / c) * 100 if (i > 1 and c != 0) else 100.0
 
         iterations.append({
-            "iter": i,
-            "a": round(a, 8),
-            "b": round(b, 8),
-            "root_approx": round(c, 8),
-            "fx": round(fc, 8),
-            "geometry": {
-                "a": a,
-                "b": b,
-                "fa": fa,
-                "fb": fb,
-                "x": c,
-                "fx": fc,
-                "next_x": c,
-            },
-            "error_pct": round(err, 6),
-        })
+          "iter": i,
+          "a": round(a, 8),
+          "b": round(b, 8),
+          "root_approx": round(c, 8),
+          "fx": round(fc, 8),
+          "error_pct": round(err, 6),
+          "geometry": {
+              "a": float(a),
+              "b": float(b),
+              "fa": float(fa),
+              "fb": float(fb),
+              "x": float(c),
+              "fx": float(fc),
+              "next_x": float(c),
+          },
+      })
 
         if abs(fc) < 1e-14 or (i > 1 and err < tol):
             return {"converged": True, "root": c, "iterations": iterations}
@@ -95,6 +95,18 @@ def false_position_method(f, a: float, b: float, tol: float = 1e-6, max_iter: in
             "root_approx": round(c, 8),
             "fx": round(fc, 8),
             "error_pct": round(err, 6),
+            "geometry": {
+                "x": float(c),
+                "fx": float(fc),
+                "next_x": float(c),
+                "a": float(a),
+                "fa": float(fa),
+                "b": float(b),
+                "fb": float(fb),
+                "mid": float(c),
+                "fmid": float(fc),
+                "slope": float((fb - fa) / (b - a)) if abs(b - a) > 1e-15 else 0.0,
+            },
         })
 
         if abs(fc) < 1e-14 or (i > 1 and err < tol):
@@ -107,7 +119,6 @@ def false_position_method(f, a: float, b: float, tol: float = 1e-6, max_iter: in
         c_old = c
 
     return {"converged": False, "error": "Máximo de iteraciones alcanzado", "iterations": iterations}
-
 
 # ==========================================
 # 1.3 MÉTODOS ABIERTOS (6)
@@ -130,6 +141,11 @@ def fixed_point_method(g, x0: float, tol: float = 1e-6, max_iter: int = 100):
             "x_prev": round(x, 8),
             "root_approx": round(x_next, 8),
             "error_pct": round(err, 6),
+            "geometry": {
+                "x": float(x),
+                "fx": float(x_next),
+                "next_x": float(x_next),
+            },
         })
 
         if err < tol:
@@ -157,13 +173,13 @@ def newton_raphson_method(f, df, x0: float, tol: float = 1e-6, max_iter: int = 1
             "root_approx": round(x_next, 8),
             "fx": round(float(f(x_next)), 8),
             "dfx": round(dfx, 8),
-            "geometry": {
-                "x": x,
-                "fx": fx,
-                "slope": dfx,
-                "next_x": x_next,
-            },
             "error_pct": round(err, 6),
+            "geometry": {
+                "x": float(x),
+                "fx": float(fx),
+                "slope": float(dfx),
+                "next_x": float(x_next),
+            },
         })
 
         if err < tol:
@@ -182,23 +198,7 @@ def newton_multiple_roots_method(f, df, d2f, x0: float, tol: float = 1e-6, max_i
     x = float(x0)
     for i in range(1, max_iter + 1):
         fx = float(f(x))
-
-        if fx == 0.0:
-            return {
-                "converged": True,
-                "root": x,
-                "iterations": iterations,
-            }
-
         dfx = float(df(x))
-
-        if dfx == 0.0:
-            return {
-                "converged": False,
-                "error": "Punto estacionario que no es una raiz",
-                "iterations": iterations,
-            }
-
         d2fx = float(d2f(x))
 
         denom = (dfx ** 2) - (fx * d2fx)
@@ -207,7 +207,7 @@ def newton_multiple_roots_method(f, df, d2f, x0: float, tol: float = 1e-6, max_i
 
         x_next = x - (fx * dfx) / denom
         err = abs((x_next - x) / x_next) * 100 if x_next != 0 else abs(x_next - x)
-
+        eff_slope = fx / (x - x_next) if abs(x - x_next) > 1e-15 else dfx
         iterations.append({
             "iter": i,
             "x_prev": round(x, 8),
@@ -216,28 +216,16 @@ def newton_multiple_roots_method(f, df, d2f, x0: float, tol: float = 1e-6, max_i
             "dfx": round(dfx, 8),
             "d2fx": round(d2fx, 8),
             "error_pct": round(err, 6),
+            "geometry": {
+                "x": float(x),
+                "fx": float(fx),
+                "slope": float(eff_slope),
+                "next_x": float(x_next),
+            },
         })
 
-        if float(f(x_next)) == 0.0:
-            return {
-                "converged": True,
-                "root": x_next,
-                "iterations": iterations,
-            }
-
-        if x_next == x:
-            return {
-                "converged": False,
-                "error": "Estancamiento numerico sin encontrar una raiz exacta",
-                "iterations": iterations,
-            }
-
         if err < tol:
-            return {
-                "converged": True,
-                "root": x_next,
-                "iterations": iterations,
-            }
+            return {"converged": True, "root": x_next, "iterations": iterations}
         x = x_next
 
     return {"converged": False, "error": "Máximo de iteraciones alcanzado", "iterations": iterations}
@@ -254,22 +242,23 @@ def secant_method(f, x0: float, x1: float, tol: float = 1e-6, max_iter: int = 10
         x2 = x1 - fx1 * (x1 - x0) / (fx1 - fx0)
         err = abs((x2 - x1) / x2) * 100 if x2 != 0 else abs(x2 - x1)
 
+        slope = (fx1 - fx0) / (x1 - x0)
         iterations.append({
-            "iter": i,
-            "x0": round(x0, 8),
-            "x1": round(x1, 8),
-            "root_approx": round(x2, 8),
-            "fx": round(float(f(x2)), 8),
-            "geometry": {
-                "previous_x": x0,
-                "previous_fx": fx0,
-                "x": x1,
-                "fx": fx1,
-                "slope": (fx1 - fx0) / (x1 - x0),
-                "next_x": x2,
-            },
-            "error_pct": round(err, 6),
-        })
+          "iter": i,
+          "x0": round(x0, 8),
+          "x1": round(x1, 8),
+          "root_approx": round(x2, 8),
+          "fx": round(float(f(x2)), 8),
+          "error_pct": round(err, 6),
+          "geometry": {
+              "previous_x": float(x0),
+              "previous_fx": float(fx0),
+              "x": float(x1),
+              "fx": float(fx1),
+              "slope": float(slope),
+              "next_x": float(x2),
+          },
+      })
 
         if err < tol:
             return {"converged": True, "root": x2, "iterations": iterations}
@@ -294,6 +283,14 @@ def steffensen_method(f, x0: float, tol: float = 1e-6, max_iter: int = 100):
                 "root_approx": round(x, 8),
                 "fx": round(fx, 8),
                 "error_pct": 0.0,
+                "geometry": {
+                    "x": float(x),
+                    "fx": float(fx),
+                    "aux_x": float(x),
+                    "aux_fx": float(fx),
+                    "slope": 0.0,
+                    "next_x": float(x),
+                },
             })
             return {"converged": True, "root": x, "iterations": iterations}
 
@@ -318,6 +315,14 @@ def steffensen_method(f, x0: float, tol: float = 1e-6, max_iter: int = 100):
             "root_approx": round(x_next, 8),
             "fx": round(float(f(x_next)), 8),
             "error_pct": round(err, 6),
+            "geometry": {
+                "x": float(x),
+                "fx": float(fx),
+                "aux_x": float(x + fx),
+                "aux_fx": float(fx_plus),
+                "slope": float((fx_plus - fx) / fx) if abs(fx) > 1e-15 else 0.0,
+                "next_x": float(x_next),
+            },
         })
 
         if err < tol:
@@ -331,15 +336,19 @@ def muller_method(f, x0: float, x1: float, x2: float, tol: float = 1e-6, max_ite
     iterations = []
     x0, x1, x2 = complex(x0), complex(x1), complex(x2)
 
+    if x0 == x1 or x1 == x2:
+        return {"converged": False, "error": "Los puntos iniciales deben ser distintos entre sí", "iterations": iterations}
+
     for i in range(1, max_iter + 1):
+        f0, f1, f2 = f(x0), f(x1), f(x2)
         h1 = x1 - x0
         h2 = x2 - x1
-        d1 = (f(x1) - f(x0)) / h1
-        d2 = (f(x2) - f(x1)) / h2
+        d1 = (f1 - f0) / h1
+        d2 = (f2 - f1) / h2
 
         a = (d2 - d1) / (h2 + h1)
         b = a * h2 + d2
-        c = f(x2)
+        c = f2
 
         disc = cmath.sqrt(b**2 - 4 * a * c)
         denom = b + disc if abs(b + disc) > abs(b - disc) else b - disc
@@ -357,6 +366,14 @@ def muller_method(f, x0: float, x1: float, x2: float, tol: float = 1e-6, max_ite
             "x_imag": round(x3.imag, 8),
             "fx_abs": round(abs(f(x3)), 8),
             "error_pct": round(err, 6),
+            "geometry": {
+                "p0": [float(np.real(x0)), float(np.real(f0))],
+                "p1": [float(np.real(x1)), float(np.real(f1))],
+                "p2": [float(np.real(x2)), float(np.real(f2))],
+                "x": float(np.real(x2)),
+                "fx": float(np.real(f2)),
+                "next_x": float(np.real(x3)),
+            },
         })
 
         if abs(dx) < tol:
@@ -372,45 +389,14 @@ def muller_method(f, x0: float, x1: float, x2: float, tol: float = 1e-6, max_ite
 
 
 def bairstow_method(coeffs: list, r: float = -1.0, s: float = -1.0, tol: float = 1e-6, max_iter: int = 100):
-    a = list(reversed([float(c) for c in coeffs]))
+    orig_coeffs = [float(c) for c in coeffs]
+    a = list(reversed(orig_coeffs))
     n = len(a) - 1
     if n < 2:
         return {"converged": False, "error": "El polinomio debe ser al menos de grado 2", "iterations": []}
 
-    if a[n] == 0.0:
-        return {
-            "converged": False,
-            "error": "El coeficiente principal no puede ser cero",
-            "iterations": [],
-        }
-
-    if n == 2:
-        r = -a[1] / a[2]
-        s = -a[0] / a[2]
-
-        disc = cmath.sqrt(r**2 + 4 * s)
-        x1 = (r + disc) / 2.0
-        x2 = (r - disc) / 2.0
-
-        return {
-            "converged": True,
-            "quadratic_factor": (
-                f"x^2 - ({round(r, 6)})x - ({round(s, 6)})"
-            ),
-            "roots": [
-                {
-                    "real": round(x1.real, 8),
-                    "imag": round(x1.imag, 8),
-                },
-                {
-                    "real": round(x2.real, 8),
-                    "imag": round(x2.imag, 8),
-                },
-            ],
-            "iterations": [],
-        }
-
     iterations = []
+    plot_steps = []
     for it in range(1, max_iter + 1):
         b = [0.0] * (n + 1)
         c = [0.0] * (n + 1)
@@ -422,23 +408,36 @@ def bairstow_method(coeffs: list, r: float = -1.0, s: float = -1.0, tol: float =
 
         c[n] = b[n]
         c[n - 1] = b[n - 1] + r * c[n]
-        for i in range(n - 2, 0, -1):
+        for i in range(n - 2, -1, -1):
             c[i] = b[i] + r * c[i + 1] + s * c[i + 2]
 
-        det = c[2] * c[2] - c[3] * c[1]
-        if abs(det) < 1e-14:
-            r += 0.1
-            s += 0.1
-            continue
+        if n == 2:
+            if abs(b[2]) < 1e-14:
+                return {"converged": False, "error": "Coeficiente líder nulo", "iterations": iterations}
+            r_new = -b[1] / b[2]
+            s_new = -(b[0] + r_new * b[1]) / b[2]
+            dr = r_new - r
+            ds = s_new - s
+            r, s = r_new, s_new
+        else:
+            det = c[2] * c[2] - c[3] * c[1]
+            if abs(det) < 1e-14:
+                r += 0.1
+                s += 0.1
+                continue
 
-        dr = (-b[1] * c[2] + b[0] * c[3]) / det
-        ds = (-b[0] * c[2] + b[1] * c[1]) / det
+            dr = (-b[1] * c[2] + b[0] * c[3]) / det
+            ds = (-b[0] * c[2] + b[1] * c[1]) / det
 
-        r += dr
-        s += ds
+            r += dr
+            s += ds
 
         err_r = abs(dr / r) * 100 if r != 0 else abs(dr)
         err_s = abs(ds / s) * 100 if s != 0 else abs(ds)
+
+        disc_step = cmath.sqrt(r**2 + 4 * s)
+        rx1 = (r + disc_step) / 2.0
+        rx2 = (r - disc_step) / 2.0
 
         iterations.append({
             "iter": it,
@@ -447,11 +446,41 @@ def bairstow_method(coeffs: list, r: float = -1.0, s: float = -1.0, tol: float =
             "error_r_pct": round(err_r, 6),
             "error_s_pct": round(err_s, 6),
         })
+        plot_steps.append({
+            "r": float(r),
+            "s": float(s),
+            "x": float(rx1.real),
+            "fx": 0.0,
+            "next_x": float(rx2.real),
+        })
 
         if err_r < tol and err_s < tol:
-            disc = cmath.sqrt(r**2 + 4 * s)
-            x1 = (r + disc) / 2.0
-            x2 = (r - disc) / 2.0
+            x1, x2 = rx1, rx2
+            xs_est = [r / 2.0, x1.real, x2.real]
+            span = max(max(xs_est) - min(xs_est), 3.0)
+            center = 0.5 * (max(xs_est) + min(xs_est))
+            xmin, xmax = center - span * 0.85, center + span * 0.85
+
+            def eval_p(xv):
+                acc = 0.0
+                for coef in orig_coeffs:
+                    acc = acc * xv + coef
+                return acc
+
+            samples = [[float(xv), float(eval_p(float(xv)))] for xv in np.linspace(xmin, xmax, 241)]
+            for ps in plot_steps:
+                rr, ss = ps["r"], ps["s"]
+                ps["parabola"] = [
+                    [float(xv), float(xv * xv - rr * xv - ss)]
+                    for xv in np.linspace(xmin, xmax, 81)
+                ]
+
+            ys = [py for _, py in samples] + [0.0]
+            ymin, ymax = min(ys), max(ys)
+            yspan = max(ymax - ymin, 1.0)
+            ymin -= yspan * 0.1
+            ymax += yspan * 0.1
+
             return {
                 "converged": True,
                 "quadratic_factor": f"x^2 - ({round(r, 6)})x - ({round(s, 6)})",
@@ -460,6 +489,17 @@ def bairstow_method(coeffs: list, r: float = -1.0, s: float = -1.0, tol: float =
                     {"real": round(x2.real, 8), "imag": round(x2.imag, 8)},
                 ],
                 "iterations": iterations,
+                "plot": {
+                    "kind": "bairstow",
+                    "title": f"Bairstow: factor x² - ({round(r, 4)})x - ({round(s, 4)})",
+                    "expression": "",
+                    "domain": [xmin, xmax],
+                    "range": [ymin, ymax],
+                    "samples": samples,
+                    "steps": plot_steps,
+                    "converged": True,
+                    "root": round(x1.real, 8),
+                },
             }
 
     return {"converged": False, "error": "Máximo de iteraciones alcanzado", "iterations": iterations}
