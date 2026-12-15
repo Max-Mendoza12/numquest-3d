@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Text } from '@react-three/drei'
+import { Matrix4, Vector3 } from 'three'
 
 import SpatialButton from '../xr/SpatialButton.jsx'
 import SpatialPanel from '../xr/SpatialPanel.jsx'
 
+import { menuPlacement } from './locomotion.js'
 import {
   VR_FAMILIES,
   getVRMethod,
@@ -13,6 +15,16 @@ import {
   editValue,
   cycleIndex,
 } from './immersiveMethods.js'
+
+// Menú VR: escala junto al controlador y respaldo frente al usuario
+const HAND_SCALE = 0.45
+const FALLBACK_SCALE = 0.75
+const FALLBACK_DISTANCE = 1.5
+const MENU_BUTTON = 4 // X del controlador izquierdo
+
+const HAND_MATRIX = new Matrix4()
+const HAND_POS = new Vector3()
+const HEAD_POS = new Vector3()
 
 const KEYS = [
   '7', '8', '9', '/', '(', ')',
@@ -314,11 +326,15 @@ export default function ImmersiveControls({
   onRecenter,
   onExit,
   immersive,
+  rigRef,
 }) {
   const anchor = useRef(null)
   const [open, setOpen] = useState(false)
+  const [shown, setShown] = useState(true)
+  const [leftFound, setLeftFound] = useState(false)
+  const menuLatch = useRef(false)
 
-  useFrame(({ camera, gl }) => {
+  useFrame(({ camera, gl }, _delta, frame) => {
     const group = anchor.current
 
     if (!group) return
@@ -326,6 +342,60 @@ export default function ImmersiveControls({
     const view = gl.xr.isPresenting
       ? gl.xr.getCamera()
       : camera
+
+    if (immersive) {
+      const sources = gl.xr.getSession()?.inputSources ?? []
+      const left = Array.from(sources).find(
+        source => source.handedness === 'left'
+      )
+
+      // Botón X del controlador izquierdo: mostrar / ocultar menú
+      const pressed = Boolean(
+        left?.gamepad?.buttons?.[MENU_BUTTON]?.pressed
+      )
+      if (pressed && !menuLatch.current) {
+        setShown(value => !value)
+      }
+      menuLatch.current = pressed
+
+      const space = left?.gripSpace ?? left?.targetRaySpace
+      const pose = space && frame
+        ? frame.getPose(space, gl.xr.getReferenceSpace())
+        : null
+      const rig = rigRef?.current
+
+      if (pose && rig) {
+        rig.updateWorldMatrix(true, false)
+
+        HAND_MATRIX
+          .fromArray(pose.transform.matrix)
+          .premultiply(rig.matrixWorld)
+
+        HAND_POS.setFromMatrixPosition(HAND_MATRIX)
+        HEAD_POS.setFromMatrixPosition(view.matrixWorld)
+
+        const placement = menuPlacement(
+          HAND_POS.toArray(), HEAD_POS.toArray()
+        )
+
+        group.position.fromArray(placement.position)
+        group.rotation.set(0, placement.yaw, 0)
+        group.scale.setScalar(HAND_SCALE)
+        if (!leftFound) setLeftFound(true)
+        return
+      }
+
+      if (leftFound) setLeftFound(false)
+
+      group.position.setFromMatrixPosition(view.matrixWorld)
+      group.quaternion.setFromRotationMatrix(view.matrixWorld)
+      group.scale.setScalar(FALLBACK_SCALE)
+      group.translateZ(-FALLBACK_DISTANCE)
+      group.translateY(-0.3)
+      return
+    }
+
+    group.scale.setScalar(1)
 
     group.position.setFromMatrixPosition(
       view.matrixWorld
@@ -372,8 +442,12 @@ export default function ImmersiveControls({
     },
   ]
 
+  // En VR el menú se puede ocultar, salvo si no hay controlador izquierdo
+  const visible = !immersive || shown || !leftFound
+
   return (
     <group ref={anchor}>
+      {visible && (
       <SpatialPanel
         overlay
         position={[0, 0, 0]}
@@ -425,8 +499,9 @@ export default function ImmersiveControls({
           />
         ))}
       </SpatialPanel>
+      )}
 
-      {open && (
+      {visible && open && (
         <Calculator
           formState={formState}
           loading={loading}

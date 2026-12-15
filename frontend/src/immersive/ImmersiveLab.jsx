@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
 import {
   Line,
   Text,
@@ -8,9 +9,10 @@ import {
 import {
   XROrigin,
   useXR,
-  useXRControllerLocomotion,
 } from '@react-three/xr'
-import { MathUtils } from 'three'
+import { Vector3 } from 'three'
+import { readThumbstick, stepRig } from './locomotion.js'
+import VRDiagnostics from './VRDiagnostics.jsx'
 
 import { LinearWorld } from './LinearWorld.jsx'
 import ODEGeometry from '../scenes/ODEGeometry.jsx'
@@ -21,38 +23,96 @@ import {
   formatImmersiveSummary,
 } from './immersiveGeometry.js'
 
-function UserNavigation({ resetRevision }) {
-  const origin = useRef(null)
+function UserNavigation({ resetRevision, rigRef, diagRef }) {
+  const gl = useThree(state => state.gl)
+  const get = useThree(state => state.get)
+  const set = useThree(state => state.set)
+
+  const vectors = useRef({
+    forward: new Vector3(),
+    head: new Vector3(),
+  })
+
+  // La cámara activa debe ser la cámara XR: three aplica la posición y el
+  // giro de XROrigin solo si es hija suya. PerspectiveCamera makeDefault
+  // (vista previa XYZ) la sustituye al desmontarse y el origen se ignoraba.
+  useLayoutEffect(() => {
+    const xrCamera = gl.xr.getCamera()
+    const previous = get().camera
+
+    if (previous !== xrCamera) set({ camera: xrCamera })
+
+    return () => {
+      if (previous !== xrCamera && get().camera === xrCamera) {
+        set({ camera: previous })
+      }
+    }
+  }, [gl, get, set])
 
   useEffect(() => {
-    if (!origin.current) return
+    if (!rigRef.current) return
 
-    origin.current.position.set(0, 0, 4)
-    origin.current.rotation.set(0, 0, 0)
-  }, [resetRevision])
+    rigRef.current.position.set(0, 0, 4)
+    rigRef.current.rotation.set(0, 0, 0)
+  }, [resetRevision, rigRef])
 
-  // Locomoción VR: joystick izquierdo desplaza, derecho gira
-  useXRControllerLocomotion(
-    (velocity, rotationY, delta) => {
-      const rig = origin.current
-      if (!rig) return
+  // Locomoción VR leyendo directamente los gamepads WebXR:
+  // joystick izquierdo desplaza, derecho gira.
+  useFrame(({ gl: renderer, camera }, delta) => {
+    const rig = rigRef.current
+    const sources = renderer.xr.getSession()?.inputSources
 
-      rig.position.x = MathUtils.clamp(
-        rig.position.x + velocity.x * delta, -8, 8
-      )
+    if (!rig || !sources) return
 
-      rig.position.z = MathUtils.clamp(
-        rig.position.z + velocity.z * delta, -8, 8
-      )
+    const view = renderer.xr.getCamera()
+    const { forward, head } = vectors.current
 
-      rig.position.y = 0
-      rig.rotation.y -= rotationY
-    },
-    { speed: 1.5 },
-    { type: 'smooth', speed: 1.5 },
-  )
+    forward.set(0, 0, -1).transformDirection(view.matrixWorld)
+    forward.setY(0)
 
-  return <XROrigin ref={origin} />
+    if (forward.lengthSq() < 1e-8) forward.set(0, 0, -1)
+    forward.normalize()
+
+    head.setFromMatrixPosition(view.matrixWorld)
+
+    const move = readThumbstick(sources, 'left')
+    const [turn] = readThumbstick(sources, 'right')
+
+    const next = stepRig(
+      { x: rig.position.x, z: rig.position.z, yaw: rig.rotation.y },
+      {
+        move,
+        turn,
+        forward: [forward.x, forward.z],
+        head: [head.x, head.z],
+      },
+      delta,
+    )
+
+    rig.position.x = next.x
+    rig.position.z = next.z
+    rig.position.y = 0
+    rig.rotation.y = next.yaw
+
+    const diag = diagRef.current
+
+    if (diag?.enabled) {
+      diag.frames = (diag.frames ?? 0) + 1
+      diag.cameraIsXR = camera === view
+      diag.move = move
+      diag.turn = turn
+      diag.rig = [rig.position.x, rig.position.z, rig.rotation.y]
+      diag.head = [head.x, head.y, head.z]
+      diag.sources = Array.from(sources).map(source => {
+        const axes = source.gamepad?.axes
+        return `${source.handedness} ${source.gamepad?.mapping || '-'} [${
+          axes ? Array.from(axes).map(v => v.toFixed(2)).join(', ') : 'sin gamepad'
+        }]`
+      })
+    }
+  })
+
+  return <XROrigin ref={rigRef} />
 }
 
 function Label({
@@ -365,6 +425,8 @@ export default function ImmersiveLab({
 }) {
   const session = useXR(state => state.session)
   const [resetRevision, setResetRevision] = useState(0)
+  const rigRef = useRef(null)
+  const diagRef = useRef({ enabled: true })
 
   const geometry = useMemo(
     () => buildImmersiveNewton(plot, 0, step),
@@ -391,9 +453,14 @@ export default function ImmersiveLab({
       <color attach="background" args={['#081321']} />
 
       {immersive ? (
-        <UserNavigation
-          resetRevision={resetRevision}
-        />
+        <>
+          <UserNavigation
+            resetRevision={resetRevision}
+            rigRef={rigRef}
+            diagRef={diagRef}
+          />
+          <VRDiagnostics diagRef={diagRef} />
+        </>
       ) : (
         <>
           <PerspectiveCamera
@@ -463,6 +530,7 @@ export default function ImmersiveLab({
         onRecenter={recenter}
         onExit={() => session?.end()}
         immersive={immersive}
+        rigRef={rigRef}
       />
     </>
   )
