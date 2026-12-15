@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import {
   Line,
   Text,
@@ -9,9 +9,8 @@ import {
 import {
   XROrigin,
   useXR,
-  useXRControllerLocomotion,
 } from '@react-three/xr'
-import { MathUtils } from 'three'
+import { MathUtils, Vector3 } from 'three'
 
 import SpatialButton from '../xr/SpatialButton.jsx'
 import SpatialPanel from '../xr/SpatialPanel.jsx'
@@ -19,37 +18,107 @@ import {
   buildImmersiveNewton,
 } from './immersiveGeometry.js'
 
-function UserNavigation({ depth, resetRevision }) {
+const FORWARD_VEC = new Vector3()
+const RIGHT_VEC = new Vector3()
+const UP_VEC = new Vector3(0, 1, 0)
+
+function UserNavigation({ depth, resetRevision, targetZ, nudgeRef }) {
   const origin = useRef(null)
+  const camera = useThree(state => state.camera)
+  const session = useXR(state => state.session)
 
   useEffect(() => {
     if (!origin.current) return
-
-    origin.current.position.set(0, 0, 4)
+    origin.current.position.set(0, 0, 4.2)
     origin.current.rotation.set(0, 0, 0)
   }, [resetRevision])
 
-  useXRControllerLocomotion(
-    origin,
-    { speed: 0.9 },
-    { type: 'snap', degrees: 30, deadZone: 0.7 },
-    'left'
-  )
+  useEffect(() => {
+    if (!origin.current || targetZ === null || targetZ === undefined) return
+    origin.current.position.z = MathUtils.clamp(targetZ + 3.2, -depth - 6, 8)
+  }, [targetZ, depth])
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     if (!origin.current) return
 
-    const p = origin.current.position
+    try {
+      const dt = Math.min(delta, 0.1)
+      let moveX = 0
+      let moveZ = 0
+      let turnX = 0
+      let liftY = 0
 
-    p.x = MathUtils.clamp(p.x, -6, 6)
-    p.z = MathUtils.clamp(p.z, -depth - 3, 5)
-    p.y = 0
+      const activeSession = session ?? useXR.getState?.().session
+      const sources = activeSession?.inputSources
+
+      if (sources) {
+        for (const source of sources) {
+          const axes = source?.gamepad?.axes
+          if (!axes || axes.length < 2) continue
+
+          const sx = axes.length >= 4 ? (axes[2] ?? 0) : (axes[0] ?? 0)
+          const sy = axes.length >= 4 ? (axes[3] ?? 0) : (axes[1] ?? 0)
+
+          if (source.handedness === 'left') {
+            if (Math.abs(sx) > 0.12) moveX = sx
+            if (Math.abs(sy) > 0.12) moveZ = sy
+          } else if (source.handedness === 'right') {
+            if (Math.abs(sx) > 0.15) turnX = sx
+            if (Math.abs(sy) > 0.18) liftY = sy
+          } else {
+            if (Math.abs(sx) > 0.12) moveX = sx
+            if (Math.abs(sy) > 0.12) moveZ = sy
+          }
+        }
+      }
+
+      if (turnX !== 0) {
+        origin.current.rotation.y -= turnX * 1.8 * dt
+      }
+
+      camera.getWorldDirection(FORWARD_VEC)
+      FORWARD_VEC.y = 0
+      if (FORWARD_VEC.lengthSq() > 1e-6) {
+        FORWARD_VEC.normalize()
+      } else {
+        FORWARD_VEC.set(0, 0, -1)
+      }
+      RIGHT_VEC.crossVectors(FORWARD_VEC, UP_VEC).normalize()
+
+      const speed = 3.0
+      const p = origin.current.position
+
+      if (moveZ !== 0) {
+        p.addScaledVector(FORWARD_VEC, -moveZ * speed * dt)
+      }
+      if (moveX !== 0) {
+        p.addScaledVector(RIGHT_VEC, moveX * speed * dt)
+      }
+      if (liftY !== 0) {
+        p.y += -liftY * 1.8 * dt
+      }
+
+      if (nudgeRef.current) {
+        const { dz = 0, dx = 0, dy = 0, ry = 0 } = nudgeRef.current
+        if (dz !== 0) p.addScaledVector(FORWARD_VEC, dz)
+        if (dx !== 0) p.addScaledVector(RIGHT_VEC, dx)
+        if (dy !== 0) p.y += dy
+        if (ry !== 0) origin.current.rotation.y += ry
+        nudgeRef.current = null
+      }
+
+      p.x = MathUtils.clamp(p.x, -12, 12)
+      p.y = MathUtils.clamp(p.y, -0.5, 4.5)
+      p.z = MathUtils.clamp(p.z, -depth - 6, 8)
+    } catch {
+      // Evita cualquier cierre del canvas si un controlador se desconecta
+    }
   })
 
   return (
     <XROrigin
       ref={origin}
-      position={[0, 0, 4]}
+      position={[0, 0, 4.2]}
     />
   )
 }
@@ -370,6 +439,7 @@ export default function ImmersiveLab({
 }) {
   const session = useXR(state => state.session)
   const [resetRevision, setResetRevision] = useState(0)
+  const nudgeRef = useRef(null)
 
   const geometry = useMemo(
     () => buildImmersiveNewton(plot),
@@ -392,6 +462,8 @@ export default function ImmersiveLab({
         <UserNavigation
           depth={depth}
           resetRevision={resetRevision}
+          targetZ={current?.z}
+          nudgeRef={nudgeRef}
         />
       ) : (
         <>
@@ -425,25 +497,26 @@ export default function ImmersiveLab({
       )}
 
       <SpatialPanel
-        position={[-2.5, 1.5, 1.1]}
-        width={1.35}
-        height={1.45}
+        position={[-1.8, 1.5, (current?.z ?? 0) + 1.8]}
+        rotation={[0, 0.35, 0]}
+        width={1.38}
+        height={1.65}
         title="NumQuest Immersive"
       >
         {plot ? (
           <Label
-            position={[0, 0.35, 0.04]}
+            position={[0, 0.45, 0.04]}
             size={0.044}
             color="#38bdf8"
-            width={1.2}
+            width={1.22}
           >
             {`Método: ${methodLabel ?? plot.kind}`}
           </Label>
         ) : (
           <SpatialButton
-            position={[0, 0.35, 0.035]}
+            position={[0, 0.45, 0.035]}
             label={loading ? 'Calculando...' : 'Cargar ejemplo'}
-            width={1.1}
+            width={1.12}
             height={0.12}
             disabled={loading}
             onClick={() => onLoadExample({
@@ -455,18 +528,18 @@ export default function ImmersiveLab({
         )}
 
         <Label
-          position={[0, 0.16, 0.04]}
+          position={[0, 0.26, 0.04]}
           size={0.041}
-          width={1.2}
+          width={1.22}
         >
           {formatImmersiveSummary(plot)}
         </Label>
 
         <Label
-          position={[0, 0.05, 0.04]}
+          position={[0, 0.14, 0.04]}
           size={0.038}
           color="#a78bfa"
-          width={1.2}
+          width={1.22}
         >
           {current
             ? `${current.label} (${step + 1} de ${total})`
@@ -474,43 +547,63 @@ export default function ImmersiveLab({
         </Label>
 
         <SpatialButton
-          position={[-0.36, -0.10, 0.035]}
+          position={[-0.37, -0.01, 0.035]}
           label="Anterior"
-          width={0.33}
+          width={0.34}
           disabled={!current || step === 0}
           onClick={() => onSeek(step - 1)}
         />
 
         <SpatialButton
-          position={[0, -0.10, 0.035]}
+          position={[0, -0.01, 0.035]}
           label={playing ? 'Pausar' : 'Reproducir'}
-          width={0.33}
+          width={0.34}
           disabled={total <= 1}
           onClick={onToggle}
         />
 
         <SpatialButton
-          position={[0.36, -0.10, 0.035]}
+          position={[0.37, -0.01, 0.035]}
           label="Siguiente"
-          width={0.33}
+          width={0.34}
           disabled={!current || step >= total - 1}
           onClick={() => onSeek(step + 1)}
         />
 
+        {immersive && (
+          <>
+            <SpatialButton
+              position={[-0.28, -0.16, 0.035]}
+              label="Avanzar Z"
+              width={0.52}
+              color="#1e3a5f"
+              onClick={() => { nudgeRef.current = { dz: 1.5 } }}
+            />
+
+            <SpatialButton
+              position={[0.28, -0.16, 0.035]}
+              label="Retroceder Z"
+              width={0.52}
+              color="#1e3a5f"
+              onClick={() => { nudgeRef.current = { dz: -1.5 } }}
+            />
+          </>
+        )}
+
         <Label
-          position={[0, -0.25, 0.04]}
-          size={0.032}
-          width={1.18}
+          position={[0, -0.32, 0.04]}
+          size={0.031}
+          width={1.2}
           color="#94a3b8"
         >
           {immersive
-            ? 'Joystick izquierdo: mover. Derecho: girar.'
+            ? 'Stick izq: caminar · Stick der: girar / altura'
             : 'Arrastra para explorar el espacio XYZ.'}
         </Label>
 
         {errorMsg && (
           <Label
-            position={[0, -0.36, 0.04]}
+            position={[0, -0.44, 0.04]}
             size={0.028}
             color="#fb7185"
             width={1.2}
@@ -522,16 +615,16 @@ export default function ImmersiveLab({
         {immersive && (
           <>
             <SpatialButton
-              position={[0, -0.47, 0.035]}
+              position={[0, -0.56, 0.035]}
               label="Volver al inicio"
-              width={1.1}
+              width={1.12}
               onClick={recenter}
             />
 
             <SpatialButton
-              position={[0, -0.60, 0.035]}
+              position={[0, -0.69, 0.035]}
               label="Salir de VR"
-              width={1.1}
+              width={1.12}
               onClick={() => session?.end()}
             />
           </>
